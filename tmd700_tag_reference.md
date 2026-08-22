@@ -70,7 +70,7 @@ Tags `N`, `O`, `P`, and `Q` are context-sensitive — they carry different data 
 | `S` | VFO B channel/memory name | `0FRS 10  ` (memory); `0CALL` (on CALL channel) | Band B equivalent of `R`. |
 | `P` | VFO A memory/tone display | `0199`=ch.199; `0  1`=ch.1; `1200`=ch.200; `8 18`=tone idx 18; `P<199`=nearest ch when [F] pressed | Prefix `0`=channel 1-199 (right-justified 3 chars); prefix `1`=channel 200+ (e.g. `1200`=ch.200); prefix `8`=tone index. Goes blank in VFO mode. Per-channel state (shift, tone) updates on every encoder click in memory mode. |
 | `Q` | VFO B memory/tone display | `0 39`=ch.39; `0 44`=ch.44; `8  1`=tone idx 1 | Band B equivalent of `P`. Same channel number encoding. `Q< 39` pattern when [F] pressed. |
-| `V` | Live boot-status / display text | `12           OPENING TNC` → `0` | Carries literal UI strings. Body decides text; head just renders. |
+| `V` | Live boot-status / display text | `12           OPENING TNC` → `0`; `V12[0x06]dP          AE4GC-10[0x00]` (incoming-packet notice) → `V0` | Carries literal UI strings. Body decides text; head just renders. Also used as the **incoming-APRS-packet notification** (`V12[0x06]dP`+spaces+callsign, then `V0` clears). |
 | `@` | Band A tone mode | `0`=off, `1`=Tone, `2`=CTCSS, `3`=DCS | See Appendix A for full tone/DCS tables. |
 | `A` | Band B tone mode | `0`=off, `1`=Tone, `2`=CTCSS, `3`=DCS | Band B equivalent of `@`. Confirmed Scenario7_Band_B.csv. |
 | `=` | PTT × Control × Display band state | `0`=dual/PTT-A/Ctrl-A; `1`=dual/PTT-B/Ctrl-A; `2`=dual/PTT-A/Ctrl-B; `3`=dual/PTT-B/Ctrl-B; `4`=single-band-A/PTT-A/Ctrl-A; `7`=single-band-B/PTT-B/Ctrl-B | 3-bit field: Bit0(+1)=PTT on Band B; Bit1(+2)=Control on Band B; Bit2(+4)=Single-band display active. Toggled by long-hold VOL A (`0x9D`) or VOL B (`0x9E`). Values 5 and 6 theoretically possible but not yet observed. Confirmed Scenario13_V1.csv. |
@@ -95,6 +95,8 @@ Tags `N`, `O`, `P`, and `Q` are context-sensitive — they carry different data 
 | `k` | Mode setting status (tentative) | `k0` observed when menu 1-5 "MODE1" saved | Lowercase — distinct from `K` (Band B RX/TX). Appears in boot block. Linked to mode configuration item 1-5. Confirmed present ScenarioMenu1-1to1-3. |
 | `e` | DEMO mode indicator | `e1`=demo mode active; `e0`=normal (both confirmed) | Body sends `e1` right after the boot state dump when the head requested demo mode (head sends `0xA7` = `[F]` held at power-on). Lowercase — distinct from any uppercase tag. The demo itself (graphics screen, DIM cycling, video-invert) runs **entirely in the head** with no further tag exchange. Confirmed 2026-07-04 via P2 MITM. |
 | `T` | APRS received-station popup | `T10[0x06]KM4BJZ-2[0x00]  ...Grundy County ARES...`; `T0`=clear | Carries a decoded APRS packet for on-screen display. Format: `T10` + `0x06` (field-start, same marker as text-edit) + station callsign + `0x00` + comment/status text (fixed-width, space-padded to display columns; `0x00` pads, `0x7F` seen for special glyphs). Accompanied by display-mode `4C`; `T0` + `40` clears the popup. Confirmed 2026-07-04 via P2 MITM on live 144.390 traffic. |
+| `` ` `` | APRS packet DETAIL view (0x60) | `` `1N4CKV-1``; `` `4EM66HJ``; `` `7N 36[0xDF]22.50'``; `` `Cpw25W h0080' ant6dB omni`` | Sub-indexed: `` `X `` where X = `0`..`C`,`D` selects a field of the full station detail. Observed: `` `1 ``=callsign, `` `2 ``=time heard, `` `4 ``=grid square, `` `5 ``=distance, `` `7 ``=latitude, `` `8 ``=longitude, `` `B ``=station type (FIXED/…), `` `C ``=PHG (power/height/gain); `` `0/`3/`6/`9/`A/`D `` = misc (packet#, flags, comment, speed/course — TBD). `[0xDF]`=degree symbol. Entered from an APRS popup by pressing **Details** (`0x8C`); display-state → `2N`. Confirmed 2026-07-06. |
+| `o` | APRS packet LIST view (0x6F) | `o21 1:AE4GC-10[0x00] 22:58 FIXED`; `o22 2:N4CKV-1 ...` | Lowercase o (distinct from `O`=VFO B). One frame per list line: `o2`+position digit+`:`+callsign+time+station-type. Reached by pressing **Back** (`0x87`) from the detail view; display-state → `23`. Confirmed 2026-07-06. |
 | `f` | TX start indicator | *(empty payload)* | Bare tag sent by body at the very start of every transmit event, immediately before the TX-state burst (J2/K2, L/M power level). Confirmed ScenarioTX_V1.csv. |
 | `p` | GPS/position data display | `p00B400   1: [lat/lon 0xFF=unlocked][0xDF=deg sym] OK51OE` | Raw APRS coordinate display in menu 3-4. 0xFF bytes = no GPS lock; 0xDF = degree symbol. Hemisphere may show S instead of N when unprogrammed (GPS not locked). Confirmed ScenarioMenu3. |
 | `z` | APRS beacon comment/message | `z004008 * 1: Life is good !!` (browse); edit uses 0x06/0x14/0x0F cursor encoding | Lowercase z, distinct from uppercase Z. Carries APRS beacon text in menu 3-9. 29-char field. Confirmed ScenarioMenu3. |
@@ -262,6 +264,8 @@ Observed in boot dump or scenario captures; meaning not yet confirmed:
 | `6` | BODY→HEAD | TNC status (fires on TNC open; `6001` seen with "OPENING TNC"; `6031` at boot) |
 | `m` | BODY→HEAD | TNC status (fires on TNC open; `m00` seen with "OPENING TNC"; `m16` at boot) |
 | `T` | BODY→HEAD | APRS received-station popup (callsign + comment; display-mode 4C; T0 clears) |
+| `` ` `` | BODY→HEAD | APRS packet DETAIL view (0x60; sub-indexed `` `0 ``..`` `D `` fields; via Details=0x8C) |
+| `o` | BODY→HEAD | APRS packet LIST view (0x6F; `o2N` per line; via Back=0x87 from detail) |
 | `p` | BODY→HEAD | GPS/position data display (APRS menu 3-4; 0xFF=no lock) |
 | `z` | BODY→HEAD | APRS beacon comment/text (menu 3-9; 29-char; distinct from Z uppercase) |
 | `b` | BODY→HEAD | Menu navigation position (7-char structured path) |
@@ -281,6 +285,7 @@ Observed in boot dump or scenario captures; meaning not yet confirmed:
 | `0xA7` | HEAD→BODY | [F] held at power-on — enter DEMO mode (body replies e1; 0xA7 = 0x87\|0x20) |
 | `0x97` | HEAD→BODY | [F] long-hold (0x87\|0x10); seen giving display-mode `42` |
 | `0x99` | HEAD→BODY | REV long-hold — ASC activate (~930ms after 0x89) |
+| `0x9C` | HEAD→BODY | CTRL/OK long-hold (0x8C\|0x10); seen scrolling/refreshing the APRS packet detail view |
 | `0x9D` | HEAD→BODY | VOL A long-hold — single-band display toggle Band A |
 | `0x9E` | HEAD→BODY | VOL B long-hold — single-band display toggle Band B |
 | `0x8A` | HEAD→BODY | LOW/STEP button |
@@ -296,7 +301,9 @@ Observed in boot dump or scenario captures; meaning not yet confirmed:
 | `0xFF` bare | both | Idle/keepalive heartbeat |
 | `0xB0` bare | HEAD→BODY | End-of-burst marker |
 
-**Confirmed: 42 BODY→HEAD tags, 24 HEAD→BODY tags/codes, 3 structural bytes.**
+**Confirmed: 44 BODY→HEAD tags, 25 HEAD→BODY tags/codes, 3 structural bytes.**
+
+*New 2026-07-06 (APRS packet detail/list capture): `` ` `` (0x60, packet DETAIL view, 14 sub-indexed fields), `o` (0x6F, packet LIST view), `V`-tag incoming-packet notification, `0x9C` (CTRL/OK long-hold, detail scroll). In the APRS-popup context the soft-keys relabel: CTRL/OK(`0x8C`)=Details, F/ESC(`0x87`)=Back/ESC. Display-state `2`: `2N`=detail, `23`=list, `21`=normal.*
 
 *New 2026-07-04 (P2 MITM live decode):*
 - *BODY→HEAD: `e` (demo indicator); `6` and `m` (TNC status — fire on TNC open, were previously unidentified boot-block tags).*
