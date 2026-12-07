@@ -1,0 +1,2 @@
+# GitHub Linguist has no Spin2/PASM2 language: count Spin2 (with its inline PASM2) as Propeller Spin
+*.spin2 linguist-language=propeller-spin
