@@ -21,156 +21,207 @@ only on U.S./Canada units.
 
 ---
 
+## What the screens look like
+
+Observed 2026-12-30 by walking every item on the real radio (photos in `menu_screens/`).
+The **Screen text** column below is the exact on-screen wording; "Item" is the manual's name.
+"—" = not shown on this radio in its current setup (1-2-4/5 need the VS-3 option, 1-3-6 is
+D700E-only, 1-4-3/4 did not appear while Band A was in VFO mode).
+
+The menu fills the whole LCD: three lines of large text plus the soft-key row.
+
+```
+ Group level (focus 0)     Category level (focus 1)    Item level (focus 2)
+ ▶RADIO          -1-1       RADIO         1- -1         DISPLAY       1-1-
+                    ▶      ▶DISPLAY                    ▶CONTRAST
+                                              ▶                LEVEL  8
+ ESC BACK  ↑   ↓     OK    ESC BACK  ↑   ↓     OK      ESC BACK  ↑   ↓     OK
+```
+
+- **Line 1** = parent name + full menu number. **Line 2** = `▶` + highlighted name. At group level
+  the group itself is on line 1 with the `▶`, and line 2 is empty.
+- **The digit for the current level blinks** (blank in the sketches above).
+- **A `▶` at the lower right** means "OK goes deeper". The head draws it at group and category
+  level; for items 2-7 and 2-8 the deck sends it as `[0x06]` in the `c` value.
+- **Line 3** = the value, exactly as padded in `c`: skip the 4 characters `c000`, then 18 columns.
+- **Groups 2, 3 and 4** have no category level: OK goes from focus 0 to focus 2.
+
+`b` tag = `b 0 <group> <category> <item> <focus> <sub> <cursor>`, e.g. `b0112200` = 1-1-2 at item level.
+
+| Key | Code | Browsing | In the text editor |
+|---|---|---|---|
+| F | `0x87` | ESC (leave the menu, nothing saved) | BACK (nothing saved) |
+| TONE | `0x88` | BACK (up one level) | **DEL** |
+| REV | `0x89` | ↑ (next, higher number; wraps) | ← |
+| LOW | `0x8A` | ↓ (previous; wraps) | → |
+| MUTE | `0x8B` | (no label) | INS |
+| CTRL | `0x8C` | OK (deeper / open / **save**) | OK (save) |
+
+The text editor also shows CLR at the far right, beyond the six keys, plus character-set labels
+in the left column; the keys for those are not identified yet.
+
+**Changing a value** (`menu_screens/edit_screens.jpg`)
+- Level / list / icon (focus 3): same screen, but the value blinks and the menu number is steady.
+- Time and date (focus 3): same layout, value on line 3.
+- Short text (focus 4): text between `▶` (`0x06`) and `◀` (`0x0F`) on line 3; editor soft-keys.
+- Long text, e.g. 3-B (focus 4): item name moves to line 1, and the text fills four lines of small
+  type; `0x14` is an unused position, drawn as a low dash.
+- 1-1-5 KEY FUNC (focus 5): a small-type table of the soft-key labels for the normal, [F] and
+  [F](1s) sets. No `c` value was logged for it, so the head probably draws it itself.
+- Not looked at: 1-9-7 RESET, 2-7, 2-8, and the 3-4 position editor.
+
+---
+
 ## Group 1 — RADIO  (3-level)
 
 ### 1-1 DISPLAY
-| No. | Item | Selections | Default |
-|-----|------|-----------|---------|
-| 1-1-1 | Power-ON Message | text | `HELLO !!` |
-| 1-1-2 | Contrast | Level 1–16 | Level 8 |
-| 1-1-3 | Reverse mode | Positive / Negative | Positive |
-| 1-1-4 | Auto Dimmer Change | ON / OFF | OFF |
-| 1-1-5 | Multi-function button | Mode 1 / 2 / 3 | Mode 1 |
+| No. | Item | Screen text | Selections | Default |
+|-----|------|-------------|-----------|---------|
+| 1-1-1 | Power-ON Message | `POWER-ON MSG` | text | `HELLO !!` |
+| 1-1-2 | Contrast | `CONTRAST` | Level 1–16 | Level 8 |
+| 1-1-3 | Reverse mode | `REVERSE MODE` | Positive / Negative | Positive |
+| 1-1-4 | Auto Dimmer Change | `AUTO DIMMER` | ON / OFF | OFF |
+| 1-1-5 | Multi-function button | `KEY FUNC` | Mode 1 / 2 / 3 | Mode 1 |
 
 ### 1-2 AUDIO
-| No. | Item | Selections | Default |
-|-----|------|-----------|---------|
-| 1-2-1 | Beep volume | Level 1–7 / OFF | Level 5 |
-| 1-2-2 | Key Beep | ON / OFF | ON |
-| 1-2-3 | Speaker configuration | Mode 1 / 2 | Mode 1 |
-| 1-2-4 | Voice Synthesizer *(VS-3 opt.)* | English / APRS only / Japanese / OFF | OFF |
-| 1-2-5 | Voice volume *(VS-3 opt.)* | Level 1–7 | Level 5 |
+| No. | Item | Screen text | Selections | Default |
+|-----|------|-------------|-----------|---------|
+| 1-2-1 | Beep volume | `BEEP VOLUME` | Level 1–7 / OFF | Level 5 |
+| 1-2-2 | Key Beep | `KEY BEEP` | ON / OFF | ON |
+| 1-2-3 | Speaker configuration | `SPEAKER` | Mode 1 / 2 | Mode 1 |
+| 1-2-4 | Voice Synthesizer *(VS-3 opt.)* | — | English / APRS only / Japanese / OFF | OFF |
+| 1-2-5 | Voice volume *(VS-3 opt.)* | — | Level 1–7 | Level 5 |
 
 ### 1-3 TX/RX
-| No. | Item | Selections | Default |
-|-----|------|-----------|---------|
-| 1-3-1 | Programmable VFO | (ref) | — |
-| 1-3-2 | S-meter Squelch | ON / OFF | OFF |
-| 1-3-3 | Squelch hang time | 125 / 250 / 500 msec / OFF | OFF |
-| 1-3-4 | FM/AM mode | FM / AM | (ref) |
-| 1-3-5 | Advanced Intercept Point | ON / OFF | OFF |
-| 1-3-6 | TX/RX deviation *(D700E only)* | Wide / Narrow | Wide |
+| No. | Item | Screen text | Selections | Default |
+|-----|------|-------------|-----------|---------|
+| 1-3-1 | Programmable VFO | `PROGRAMMABLE VFO` | (ref) | — |
+| 1-3-2 | S-meter Squelch | `S-METER SQUELCH` | ON / OFF | OFF |
+| 1-3-3 | Squelch hang time | `SQUELCH HANG TIME` | 125 / 250 / 500 msec / OFF | OFF |
+| 1-3-4 | FM/AM mode | `FM/AM MODE` | FM / AM | (ref) |
+| 1-3-5 | Advanced Intercept Point | `VHF AIP` | ON / OFF | OFF |
+| 1-3-6 | TX/RX deviation *(D700E only)* | — | Wide / Narrow | Wide |
 
 ### 1-4 MEMORY
-| No. | Item | Selections | Default |
-|-----|------|-----------|---------|
-| 1-4-1 | Auto PM Channel Store | ON / OFF | ON |
-| 1-4-2 | Channel Display | ON / OFF | OFF |
-| 1-4-3 | Memory Channel Lockout | ON / OFF | OFF |
-| 1-4-4 | Memory channel name | text | — |
+| No. | Item | Screen text | Selections | Default |
+|-----|------|-------------|-----------|---------|
+| 1-4-1 | Auto PM Channel Store | `AUTO PM STORE` | ON / OFF | ON |
+| 1-4-2 | Channel Display | `CHANNEL DISPLAY` | ON / OFF | OFF |
+| 1-4-3 | Memory Channel Lockout | — | ON / OFF | OFF |
+| 1-4-4 | Memory channel name | — | text | — |
 
 ### 1-5 DTMF
-| No. | Item | Selections | Default |
-|-----|------|-----------|---------|
-| 1-5-1 | Number Store | (ref) | — |
-| 1-5-2 | TX speed | Fast / Slow | Fast |
-| 1-5-3 | Pause | 100 / 250 / 500 / 750 / 1000 / 1500 / 2000 msec | 500 msec |
+| No. | Item | Screen text | Selections | Default |
+|-----|------|-------------|-----------|---------|
+| 1-5-1 | Number Store | `STORE` | (ref) | — |
+| 1-5-2 | TX speed | `TX SPEED` | Fast / Slow | Fast |
+| 1-5-3 | Pause | `PAUSE` | 100 / 250 / 500 / 750 / 1000 / 1500 / 2000 msec | 500 msec |
 
 ### 1-6 TNC
-| No. | Item | Selections | Default |
-|-----|------|-----------|---------|
-| 1-6-1 | Data band | (ref) | Band A |
-| 1-6-2 | DCD sense | A & B bands / Data (RX) band | Data (RX) band |
-| 1-6-3 | Time | (ref) | — |
-| 1-6-4 | Date | (ref) | — |
-| 1-6-5 | Time zone | (ref) | — |
+| No. | Item | Screen text | Selections | Default |
+|-----|------|-------------|-----------|---------|
+| 1-6-1 | Data band | `DATA BAND` | (ref) | Band A |
+| 1-6-2 | DCD sense | `DCD SENSE` | A & B bands / Data (RX) band | Data (RX) band |
+| 1-6-3 | Time | `TIME` | (ref) | — |
+| 1-6-4 | Date | `DATE` | (ref) | — |
+| 1-6-5 | Time zone | `TIME ZONE` | (ref) | — |
 
 ### 1-7 REPEATER
-| No. | Item | Selections | Default |
-|-----|------|-----------|---------|
-| 1-7-1 | Offset frequency | 0.00–29.95 MHz (50 kHz steps) | (ref) |
-| 1-7-2 | Automatic Repeater Offset | ON / OFF | ON |
-| 1-7-3 | Call Button Function | Call / 1750 Hz TX | Call |
-| 1-7-4 | TX Hold | ON / OFF | OFF |
-| 1-7-5 | Repeater Hold *(US/Can)* | ON / OFF | OFF |
-| 1-7-6 | Repeater function *(US/Can)* | Locked-band / Cross-band / OFF | OFF |
+| No. | Item | Screen text | Selections | Default |
+|-----|------|-------------|-----------|---------|
+| 1-7-1 | Offset frequency | `OFFSET FREQUENCY` | 0.00–29.95 MHz (50 kHz steps) | (ref) |
+| 1-7-2 | Automatic Repeater Offset | `AUTO OFFSET` | ON / OFF | ON |
+| 1-7-3 | Call Button Function | `1750 KEY` | Call / 1750 Hz TX | Call |
+| 1-7-4 | TX Hold | `TX HOLD` | ON / OFF | OFF |
+| 1-7-5 | Repeater Hold *(US/Can)* | `REPEATER HOLD` | ON / OFF | OFF |
+| 1-7-6 | Repeater function *(US/Can)* | `REPEATER` | Locked-band / Cross-band / OFF | OFF |
 
 ### 1-8 MIC
-| No. | Item | Selections | Default |
-|-----|------|-----------|---------|
-| 1-8-1 | Mic PF Key | (ref) | A/B |
-| 1-8-2 | Mic MR Key | (ref) | MR |
-| 1-8-3 | Mic VFO Key | (ref) | VFO |
-| 1-8-4 | Mic CALL Key | (ref) | CALL *(D700E: 1750 Hz Tone)* |
-| 1-8-5 | Microphone Control | ON / OFF | OFF |
-| 1-8-6 | DTMF Monitor | ON / OFF | OFF |
+| No. | Item | Screen text | Selections | Default |
+|-----|------|-------------|-----------|---------|
+| 1-8-1 | Mic PF Key | `PF1(PF)` | (ref) | A/B |
+| 1-8-2 | Mic MR Key | `PF2(MR)` | (ref) | MR |
+| 1-8-3 | Mic VFO Key | `PF3(VFO)` | (ref) | VFO |
+| 1-8-4 | Mic CALL Key | `PF4(CALL)` | (ref) | CALL *(D700E: 1750 Hz Tone)* |
+| 1-8-5 | Microphone Control | `MIC CONTROL` | ON / OFF | OFF |
+| 1-8-6 | DTMF Monitor | `DTMF MONITOR` | ON / OFF | OFF |
 
 ### 1-9 AUX
-| No. | Item | Selections | Default |
-|-----|------|-----------|---------|
-| 1-9-1 | Scan Resume | Time-Operated / Carrier-Operated / Seek | Time-Operated |
-| 1-9-2 | Number of Channels for Visual Scan | 31 / 61 / 91 / 181 | 61 |
-| 1-9-3 | Automatic Power Off (APO) | ON / OFF | OFF |
-| 1-9-4 | Time-Out Timer (TOT) | 3 / 5 / 10 minutes | 10 minutes |
-| 1-9-5 | COM port | 9600 / 19200 / 38400 / 57600 bps | 9600 bps |
-| 1-9-6 | Data port | 1200 / 9600 bps | 1200 bps |
-| 1-9-7 | Reset | (ref) | — |
+| No. | Item | Screen text | Selections | Default |
+|-----|------|-------------|-----------|---------|
+| 1-9-1 | Scan Resume | `SCAN RESUME` | Time-Operated / Carrier-Operated / Seek | Time-Operated |
+| 1-9-2 | Number of Channels for Visual Scan | `VISUAL SCAN` | 31 / 61 / 91 / 181 | 61 |
+| 1-9-3 | Automatic Power Off (APO) | `APO` | ON / OFF | OFF |
+| 1-9-4 | Time-Out Timer (TOT) | `TOT` | 3 / 5 / 10 minutes | 10 minutes |
+| 1-9-5 | COM port | `COM PORT` | 9600 / 19200 / 38400 / 57600 bps | 9600 bps |
+| 1-9-6 | Data port | `DATA SPEED` | 1200 / 9600 bps | 1200 bps |
+| 1-9-7 | Reset | `RESET` | (ref) | — |
 
 ### 1-A REMOTE CON  *(US/Can)*
-| No. | Item | Selections | Default |
-|-----|------|-----------|---------|
-| 1-A-1 | Secret code | (ref) | 000 |
-| 1-A-2 | Acknowledgement | ON / OFF | OFF |
-| 1-A-3 | Remote Control | ON / OFF | OFF |
+| No. | Item | Screen text | Selections | Default |
+|-----|------|-------------|-----------|---------|
+| 1-A-1 | Secret code | `CODE` | (ref) | 000 |
+| 1-A-2 | Acknowledgement | `ANSWER BACK` | ON / OFF | OFF |
+| 1-A-3 | Remote Control | `CONTROL` | ON / OFF | OFF |
 
 ---
 
 ## Group 2 — SSTV  (2-level)
 
-| No. | Item | Selections | Default |
-|-----|------|-----------|---------|
-| 2-1 | My call sign | (ref) | — |
-| 2-2 | Color for call sign | White / Black / Blue / Red / Magenta / Green / Cyan / Yellow | White |
-| 2-3 | Message | (ref) | — |
-| 2-4 | Color for message | (8 colors, as 2-2) | White |
-| 2-5 | RSV report | (ref) | — |
-| 2-6 | Color for RSV report | (8 colors, as 2-2) | White |
-| 2-7 | Superimposition Execute | (ref) | — |
-| 2-8 | SSTV mode | (ref) | — |
-| 2-9 | VC-H1 Control | ON / OFF | OFF |
+| No. | Item | Screen text | Selections | Default |
+|-----|------|-------------|-----------|---------|
+| 2-1 | My call sign | `MY CALLSIGN` | (ref) | — |
+| 2-2 | Color for call sign | `CALLSIGN COLOR` | White / Black / Blue / Red / Magenta / Green / Cyan / Yellow | White |
+| 2-3 | Message | `MESSAGE` | (ref) | — |
+| 2-4 | Color for message | `MESSAGE COLOR` | (8 colors, as 2-2) | White |
+| 2-5 | RSV report | `RSV` | (ref) | — |
+| 2-6 | Color for RSV report | `RSV COLOR` | (8 colors, as 2-2) | White |
+| 2-7 | Superimposition Execute | `SUPERIMPOSE` | (ref) | — |
+| 2-8 | SSTV mode | `TX MODE` | (ref) | — |
+| 2-9 | VC-H1 Control | `VC SHUTTER` | ON / OFF | OFF |
 
 ---
 
 ## Group 3 — APRS  (2-level)
 
-| No. | Item | Selections | Default |
-|-----|------|-----------|---------|
-| 3-1 | My call sign | (ref) | — |
-| 3-2 | GPS receiver | Not used / NMEA / NMEA96 | Not used |
-| 3-3 | Waypoint | (ref) | OFF |
-| 3-4 | My position | (ref) | — |
-| 3-5 | Position Ambiguity | 1 / 2 / 3 / 4 digits / OFF | OFF |
-| 3-6 | Position comment | (ref) | Off Duty |
-| 3-7 | Reception restriction distance | 10–2500 (steps of 10) / OFF | OFF |
-| 3-8 | Station icon | (ref) | — |
-| 3-9 | Status text | (ref) | — |
-| 3-A | Status text transmit rate | (ref) | OFF |
-| 3-B | Packet path | (ref) | RELAY,WIDE |
-| 3-C | Packet transmit method | Manual / PTT / Auto | Manual |
-| 3-D | Packet transmit interval | 0.2 / 0.5 / 1 / 2 / 3 / 5 / 10 / 20 / 30 minutes | 3 minutes |
-| 3-E | Group code | (ref) | APK101 |
-| 3-F | Beep | Mine / All new / All / OFF | All |
-| 3-G | Unit for distance | Mile / Kilometer | Kilometer *(US/Can: Mile)* |
-| 3-H | Unit for temperature | °F / °C | °C *(US/Can: °F)* |
-| 3-I | Data band | (ref) | Band A |
-| 3-J | Packet transfer rate | 1200 / 9600 bps | 1200 bps |
-| 3-K | Digipeater | ON / OFF | OFF |
-| 3-L | Digipeating path | (ref) | RELAY |
-| 3-M | Auto Answer Reply | ON / OFF | OFF |
-| 3-N | Reply message | (ref) | — |
-| 3-O | Bulletin group | (ref) | — |
-| 3-P | Message group | (ref) | — |
+| No. | Item | Screen text | Selections | Default |
+|-----|------|-------------|-----------|---------|
+| 3-1 | My call sign | `MY CALLSIGN` | (ref) | — |
+| 3-2 | GPS receiver | `GPS UNIT` | Not used / NMEA / NMEA96 | Not used |
+| 3-3 | Waypoint | `WAYPOINT` | (ref) | OFF |
+| 3-4 | My position | `MY POSITION` | (ref) | — |
+| 3-5 | Position Ambiguity | `POS AMBIGUITY` | 1 / 2 / 3 / 4 digits / OFF | OFF |
+| 3-6 | Position comment | `POSITION COMMENT` | (ref) | Off Duty |
+| 3-7 | Reception restriction distance | `POSITION LIMIT` | 10–2500 (steps of 10) / OFF | OFF |
+| 3-8 | Station icon | `STATION ICON` | (ref) | — |
+| 3-9 | Status text | `STATUS TEXT` | (ref) | — |
+| 3-A | Status text transmit rate | `STATUS TX RATE` | (ref) | OFF |
+| 3-B | Packet path | `PACKET PATH` | (ref) | RELAY,WIDE |
+| 3-C | Packet transmit method | `PACKET TX` | Manual / PTT / Auto | Manual |
+| 3-D | Packet transmit interval | `TX INTERVAL` | 0.2 / 0.5 / 1 / 2 / 3 / 5 / 10 / 20 / 30 minutes | 3 minutes |
+| 3-E | Group code | `UNPROTOCOL` | (ref) | APK101 |
+| 3-F | Beep | `BEEP` | Mine / All new / All / OFF | All |
+| 3-G | Unit for distance | `MILE/KILOMETER` | Mile / Kilometer | Kilometer *(US/Can: Mile)* |
+| 3-H | Unit for temperature | `TEMPERATURE` | °F / °C | °C *(US/Can: °F)* |
+| 3-I | Data band | `DATA BAND` | (ref) | Band A |
+| 3-J | Packet transfer rate | `PACKET SPEED` | 1200 / 9600 bps | 1200 bps |
+| 3-K | Digipeater | `DIGIPEATER` | ON / OFF | OFF |
+| 3-L | Digipeating path | `UIDIGI` | (ref) | RELAY |
+| 3-M | Auto Answer Reply | `AUTO MSG REPLY` | ON / OFF | OFF |
+| 3-N | Reply message | `REPLY MSG` | (ref) | — |
+| 3-O | Bulletin group | `BLN GROUP` | (ref) | — |
+| 3-P | Message group | `MSG GROUP` | (ref) | — |
 
 ---
 
-## Group 4 — SKY CMD  *(US/Can)*  (2-level)
+## Group 4 — SKY COMMAND  *(US/Can)*  (2-level)
 
-| No. | Item | Selections | Default |
-|-----|------|-----------|---------|
-| 4-1 | Commander call sign | (ref) | — |
-| 4-2 | Transporter call sign | (ref) | — |
-| 4-3 | Tone frequency | (ref) | 88.5 Hz |
-| 4-4 | Sky Command mode | Commander / Transporter / OFF | OFF |
+| No. | Item | Screen text | Selections | Default |
+|-----|------|-------------|-----------|---------|
+| 4-1 | Commander call sign | `CMD CALLSIGN` | (ref) | — |
+| 4-2 | Transporter call sign | `TRP CALLSIGN` | (ref) | — |
+| 4-3 | Tone frequency | `TONE FREQUENCY` | (ref) | 88.5 Hz |
+| 4-4 | Sky Command mode | `SKY COMMAND` | Commander / Transporter / OFF | OFF |
 
 ---
 
