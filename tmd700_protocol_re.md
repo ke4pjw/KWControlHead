@@ -192,7 +192,7 @@ At power-on, the head reports all five hardware control positions to the body be
 
 | Tag | Boot value | Meaning |
 |-----|-----------|---------|
-| `0x80` | `'1'` | DIM level 1 at boot |
+| `0x80` | `'1'` | Power on (`0`=off, `2`=query power state) — not DIM |
 | `0xC0` | `0x03` | SQL A = 3 |
 | `0xC1` | `0x17` | VOL A = 23 |
 | `0xC2` | `0x0F` | SQL B = 15 |

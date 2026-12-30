@@ -1,0 +1,165 @@
+'' =================================================================================================
+''
+''   File....... TMD700_Remote_Top.spin2
+''   Purpose.... Frame monitor + remote control for the TM-D700.  Same inline tap and output as
+''              TMD700_MITM_Top, plus text commands from the PC (tools/p2remote.ps1) that make
+''              the P2 send head frames to the deck: power, buttons, tuning, knobs.
+''   Author.... Terry (KE4PJW) / ke4pjw  --  built with Claude Code
+''   Target.... P2, spinc.exe  (needs -L <spin-tools>/library/spin2)  -- build WITHOUT -d:
+''              DEBUG keeps its clock value in P63, which is this program's command input.
+''
+''   Text goes out on P62 and commands come in on P63 (2 Mbaud, CR-terminated).
+''     ON | OFF          power             KEY hh      button $81..$9E
+''     UP | DN           tune one click    KNOB hh hh  control $C0..$C3, level
+''   Each command is answered with "CMD <text> -> ok / FAILED / rejected".
+''
+'' =================================================================================================
+
+
+con
+
+  _clkfreq = 200_000_000
+
+  PC_BAUD  = 2_000_000                                         ' programming port, P63 rx / P62 tx
+
+  GAP_MS   = 500                                               ' idle gap (ms) that inserts a divider
+  LINE_MAX = 512
+  CMD_MAX  = 16
+
+
+obj
+
+  mitm : "tmd700_mitm"
+  strs : "jm_strings"
+  term : "jm_fullduplexserial"                                ' buffered serial to the PC
+
+
+var
+
+  byte  linebuf[LINE_MAX]
+  byte  cmd[CMD_MAX + 1]
+  long  cmdlen
+  long  last_emit_ms
+  long  n_frames
+  long  n_idle
+
+
+pub main() | p, alive
+
+  mitm.start(mitm.MODE_PASS)
+
+  term.tstart(PC_BAUD)
+  term.fstr0(string("TM-D700 remote (monitor + injection) ready\r\n"))
+
+  alive := getct()
+  repeat
+    check_cmd()
+    if p := mitm.next_frame()
+      show_frame(p)
+    elseif (getct() - alive) >= (clkfreq * 5)
+      alive := getct()
+      term.fstr3(string("  -- alive: frames=%d  idle=%d  overflow=%d\r\n"), n_frames, n_idle, mitm.overflows())
+
+
+pri check_cmd() | c
+
+  '' Collect one command character; run the command on CR.
+
+  c := term.rxcheck()                                          ' -1 if nothing waiting
+
+  if c == 13
+    if cmdlen > CMD_MAX
+      term.fstr0(string("CMD too long -> rejected\r\n"))
+    elseif cmdlen
+      cmd[cmdlen] := 0
+      run_cmd()
+    cmdlen := 0
+  elseif (c >= " ") and (c <= "~")
+    if cmdlen < CMD_MAX
+      cmd[cmdlen] := c
+    cmdlen := (cmdlen + 1) <# (CMD_MAX + 1)
+
+
+pri run_cmd() | ok, a, b
+
+  '' Exact forms only: a dropped or damaged character must not become another command.
+
+  if strcomp(@cmd, string("ON"))
+    ok := mitm.power(true)
+  elseif strcomp(@cmd, string("OFF"))
+    ok := mitm.power(false)
+  elseif strcomp(@cmd, string("UP"))
+    ok := mitm.tune(1)
+  elseif strcomp(@cmd, string("DN"))
+    ok := mitm.tune(-1)
+  elseif (cmdlen == 6) and prefix(string("KEY ")) and ((a := hex2(4)) >= 0)
+    ok := mitm.key(a)
+  elseif (cmdlen == 10) and prefix(string("KNOB ")) and (cmd[7] == " ") and ((a := hex2(5)) >= 0) and ((b := hex2(8)) >= 0)
+    ok := mitm.knob(a, b)
+  else
+    term.fstr1(string("CMD %s -> rejected\r\n"), @cmd)
+    return
+
+  if ok
+    term.fstr1(string("CMD %s -> ok\r\n"), @cmd)
+  else
+    term.fstr1(string("CMD %s -> FAILED\r\n"), @cmd)
+
+
+pri prefix(p_str) : yes | i
+
+  repeat i from 0 to strsize(p_str) - 1
+    if cmd[i] <> byte[p_str][i]
+      return false
+  return true
+
+
+pri hex2(idx) : v | i, c
+
+  '' Two hex digits at cmd[idx], or -1.
+
+  repeat i from idx to idx + 1
+    c := cmd[i]
+    case c
+      "0".."9" : v := (v << 4) | (c - "0")
+      "A".."F" : v := (v << 4) | (c - "A" + 10)
+      other    : return -1
+
+
+pri show_frame(^mitm.rxframe pf) | i, c, gap, BYTE tmp[16]
+
+  '' Print one complete frame as "[ms] HEAD/BODY: ..." as one line.
+
+  if pf.attr & (mitm.ATTR_KEEPALIVE | mitm.ATTR_CR)
+    n_idle++
+    return
+
+  n_frames++
+
+  gap := pf.ms - last_emit_ms
+  if (last_emit_ms <> 0) and (gap >= GAP_MS)
+    term.fstr0(string("\r\n"))
+  last_emit_ms := pf.ms
+
+  byte[@linebuf] := 0
+  strs.append_char(@linebuf, "[")
+  strs.rjdec(pf.ms, 8, " ", @tmp)
+  strs.append_str(@linebuf, @tmp)
+  strs.append_str(@linebuf, string("] "))
+
+  if pf.dir == mitm.DIR_BODY
+    strs.append_str(@linebuf, string("BODY: "))
+  else
+    strs.append_str(@linebuf, string("HEAD: "))
+
+  repeat i from 0 to pf.len - 1
+    c := pf.payload[i]
+    if (c >= $20) and (c <= $7E)
+      strs.append_char(@linebuf, c)
+    else
+      strs.append_str(@linebuf, string("[0x"))
+      strs.fxhex(c, 2, @tmp)
+      strs.append_str(@linebuf, @tmp)
+      strs.append_char(@linebuf, "]")
+
+  term.fstr1(string("%s\r\n"), @linebuf)

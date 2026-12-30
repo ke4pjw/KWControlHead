@@ -53,12 +53,12 @@ for m in merged_timeline(m0, m1):
 See `tmd700_tag_reference.md` for the full reference. Key points for firmware:
 
 **Power-on — two paths:**
-1. Last state OFF: HEAD `[0x0D]` → BODY `[0x0D]` 37ms later → HEAD `[0x80]DIM` → BODY `01` → state dump
-2. Last state ON: BODY auto-resumes — HEAD `[0x00][0xFF][0xFF]` → BODY `[0x0D]` → HEAD `[0x80]DIM` → BODY `01` → state dump ~100ms (no button press needed)
-3. Standby (DC applied, last state OFF): BODY responds `00` to DIM report; waits for `[0x0D]`
+1. Last state OFF: HEAD `[0x0D]` → BODY `[0x0D]` 37ms later → HEAD `[0x80]1` → BODY `01` → state dump
+2. Last state ON: BODY auto-resumes — HEAD `[0x00][0xFF][0xFF]` → BODY `[0x0D]` → HEAD `[0x80]1` → BODY `01` → state dump ~100ms (no button press needed)
+3. Standby (DC applied, last state OFF): BODY responds `00` to the `[0x80]2` power-state query; waits for `[0x0D]`
 
 **Boot ID burst (HEAD→BODY at power-on):**
-- `0x80` + ASCII DIM level = current DIM level
+- `0x80` + ASCII `1` = power on (`0`=off, `2`=query) — earlier notes misread this as DIM level
 - `0xC0` + hex byte = SQL A position (0–31)
 - `0xC1` + hex byte = VOL A position (0–63)
 - `0xC2` + hex byte = SQL B position (0–31)

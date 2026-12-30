@@ -90,7 +90,7 @@ Tags `N`, `O`, `P`, and `Q` are context-sensitive — they carry different data 
 | `2` | Display state indicator | `20`=single-band display mode; `21`=normal dual-band VFO/MR; `22`=menu mode | Confirmed Scenario13_V1.csv. Boot dump appearance sets initial display state. |
 | `0` | Power state indicator | `00`=standby (DC applied, last state OFF); `01`=powered on and active | Body checks stored last-power-state in SPI EEPROM on DC application. If last OFF → `00` (standby); head must send `[0x0D]` (power button) to trigger `01`+state dump. If last ON → `01` immediately, state dump follows ~100ms later without button press. The `[0x0D]` handshake only occurs on soft power-on via button. Confirmed powerapplied-thenpresspower.csv and powerapplied-laststatepowedon.csv. |
 | `1` | Unknown (boot state) | `11` observed in every boot dump, after `d` tag | Payload always `1` in all captures. Appears between power-on message and mute status. Meaning unclear — possibly display layout or configuration flag. Confirmed in factory-default boot. |
-| `;` | Illumination / DIM level | `;0`=DIM OFF; `;1`=DIM level 1 (boot default); `;2`=DIM 2; `;3`=DIM 3; `;4`=DIM 4 | Confirmed Scenario17_V1.csv. DIM adjusted via [F]+[OK/CTRL]. Retroactively resolves boot burst `0x80` payload `'1'` = DIM level 1 at startup. |
+| `;` | Illumination / DIM level | `;0`=DIM OFF; `;1`=DIM level 1 (boot default); `;2`=DIM 2; `;3`=DIM 3; `;4`=DIM 4 | Confirmed Scenario17_V1.csv. DIM adjusted via [F]+[OK/CTRL]. (The boot-burst `0x80` payload is power state, not DIM — see `0x80`.) |
 | `j` | Polarity/deviation status (tentative) | `j0` observed when menu 1-3 "POSITIVE" saved | Appears in boot block. Likely deviation polarity: j0=positive, j1=negative (unconfirmed). Confirmed present ScenarioMenu1-1to1-3. |
 | `k` | Mode setting status (tentative) | `k0` observed when menu 1-5 "MODE1" saved | Lowercase — distinct from `K` (Band B RX/TX). Appears in boot block. Linked to mode configuration item 1-5. Confirmed present ScenarioMenu1-1to1-3. |
 | `e` | DEMO mode indicator | `e1`=demo mode active; `e0`=normal (both confirmed) | Body sends `e1` right after the boot state dump when the head requested demo mode (head sends `0xA7` = `[F]` held at power-on). Lowercase — distinct from any uppercase tag. The demo itself (graphics screen, DIM cycling, video-invert) runs **entirely in the head** with no further tag exchange. Confirmed 2026-07-04 via P2 MITM. |
@@ -176,7 +176,7 @@ At power-on, before any user interaction, the head sends the following burst rep
 
 | Tag | Boot value observed | Meaning |
 |-----|---------------------|---------|
-| `0x80` | `'1'` (ASCII) | DIM level 1 at boot — **CONFIRMED** by Scenario17_V1.csv. Head reports current DIM level to body at startup alongside SQL/VOL positions. |
+| `0x80` | ASCII `1` / `0` / `2` | **Power control**, not DIM (corrected 2026-12-30): `1`=power on, `0`=power off, `2`=head asks for the power state. Body answers `01` (on, followed by the state dump) or `00` (off). A deck in standby sleeps: send bare `0x0D`, wait for its bare `0x0D`, then send `[0x80]1` at once — about 110 ms later the head sends `[0x80]2` and the deck goes back to sleep. **Confirmed** by powering the radio on and off from the P2, log and camera. |
 | `0xC0` | `0x03` | SQL A at boot = level 3 |
 | `0xC1` | `0x17` | VOL A at boot = level 23 |
 | `0xC2` | `0x0F` | SQL B at boot = level 15 |

@@ -1,0 +1,111 @@
+'' =================================================================================================
+''
+''   File....... LCD_Test_Top.spin2
+''   Purpose.... Bring-up test for the 3.5in 480x320 ILI9486 + XPT2046 RPi display on the P2,
+''              using ili9486_xpt2046.spin2.  Proves wiring, init, colours, text, 1-bit blits,
+''              then touch calibration and a touch "paint" screen.
+''   Author.... Terry (KE4PJW) / ke4pjw  --  built with Claude Code
+''   Target.... P2, spinc.exe  (-d for the DEBUG output)
+''
+''   Pins: set PIN_* in ili9486_xpt2046.spin2 (placeholders P16..P23 until wired).
+''
+''   What you should see:
+''     1. 8 colour bars across the top: WHITE YELLOW CYAN GREEN MAGENTA RED BLUE BLACK
+''        (if red/blue are swapped or the picture is mirrored, adjust the LCD_* MADCTL values)
+''     2. Two lines of text
+''     3. Two checkerboard strips (the lower one shifted 5 pixels: tests bit-offset blits)
+''     4. "TOUCH TO CALIBRATE" -> touch, then follow the two X targets, touch-test, DONE
+''     5. Paint screen: dots follow your finger; positions also print on the DEBUG terminal
+''
+'' =================================================================================================
+
+
+con
+
+  _clkfreq = 200_000_000
+
+  W        = 480
+  H        = 320
+  FBSTRIDE = W / 8                                              ' bytes per 1-bit row
+  STRIP_H  = 40
+
+
+obj
+
+  lcd : "ili9486_xpt2046"
+
+
+var
+
+  byte  strip[FBSTRIDE * STRIP_H]                               ' 480x40 1-bit test bitmap
+
+
+pub main() | i, t, x, y, p, down
+
+  debug("LCD test: starting driver")
+  if lcd.Start(W, H, lcd.LCD_LANDSCAPE, 8, 8, true) == 0
+    debug("  no free cog!")
+    repeat
+
+  lcd.setBGcolor(lcd.BLACK)
+  t := getct()
+  lcd.clearScreen()
+  t := (getct() - t) / (clkfreq / 1000)
+  debug("  full-screen fill: ", udec_(t), " ms")
+
+  ' 1. colour bars
+  repeat i from 0 to 7
+    lcd.fillRectangle(i * 60, 0, i * 60 + 59, 119, lookupz(i: lcd.WHITE, lcd.YELLOW, lcd.CYAN, lcd.GREEN, lcd.MAGENTA, lcd.RED, lcd.BLUE, lcd.BLACK))
+  lcd.drawRectangle(0, 0, W - 1, 119, lcd.GREY)
+
+  ' 2. text
+  lcd.setFGcolor(lcd.WHITE)
+  lcd.drawString(8, 130, string("KWControlHead  ILI9486 + XPT2046 test"))
+  lcd.setFGcolor(lcd.YELLOW)
+  lcd.drawString(8, 144, string("ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789 !?"))
+
+  ' 3. 1-bit blits: 8x8-pixel checkerboard
+  repeat y from 0 to STRIP_H - 1
+    repeat x from 0 to FBSTRIDE - 1
+      if ((y >> 3) + x) & 1
+        strip[y * FBSTRIDE + x] := $FF
+      else
+        strip[y * FBSTRIDE + x] := $00
+
+  lcd.setFGcolor(lcd.CYAN)
+  t := getct()
+  lcd.blit1bpp(0, 170, W, STRIP_H, @strip, FBSTRIDE, 0)
+  t := (getct() - t) / (clkfreq / 1000)
+  debug("  480x40 blit: ", udec_(t), " ms")
+
+  lcd.setFGcolor(lcd.GREEN)
+  lcd.blit1bpp(0, 220, 200, STRIP_H, @strip, FBSTRIDE, 5)      ' starts 5 pixels into the bitmap
+
+  ' 4. touch calibration
+  lcd.setFGcolor(lcd.WHITE)
+  lcd.drawString(8, 280, string("TOUCH TO CALIBRATE"))
+  debug("  waiting for a touch (pen-down line)...")
+  lcd.Wait_for_touch()
+  x, y := lcd.Get_TS_XY_raw()
+  debug("  raw touch: ", udec(x), udec(y))
+  lcd.Wait_for_untouch()
+
+  lcd.calibrateTouch()
+  p := lcd.Get_TS_CalibData()
+  debug("  calibration (offx, offy, divx, divy): ", sdec(long[p][0]), sdec(long[p][1]), sdec(long[p][2]), sdec(long[p][3]))
+
+  ' 5. paint
+  lcd.setFGcolor(lcd.WHITE)
+  lcd.drawString(8, 8, string("PAINT: touch anywhere"))
+  down := false
+  repeat
+    if lcd.Touched()
+      x, y := lcd.Get_TS_XY()
+      x := x #> 1 <# W - 2
+      y := y #> 1 <# H - 2
+      lcd.fillRectangle(x - 1, y - 1, x + 1, y + 1, lcd.YELLOW)
+      ifnot down
+        debug("  touch at ", sdec(x), sdec(y))
+      down := true
+    else
+      down := false

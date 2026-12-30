@@ -61,7 +61,7 @@ con { internal }
 var
 
   '' shared with the forwarder cog via PTRA (must stay first / contiguous)
-  long  mbox[8]                                               ' [0]bitmode [1]wr_idx [2]@ring [3]@stage [4]ticks/ms
+  long  mbox[8]                                               ' [0]bitmode [1]wr_idx [2]@ring [3]@stage [4]ticks/ms [5]inject request
   rxframe ring[RING_N]                                        ' the frame ring
   byte  stage[2 * MAXPAY]                                     ' forwarder per-direction payload assembly
 
@@ -69,6 +69,7 @@ var
   long  n_over                                                ' ring-overflow frames lost
   long  fw_cog                                                ' forwarder cog id (+1) or 0
   byte  cur_mode
+  byte  injbuf[MAXPAY + 2]                                    ' HEAD->BODY frame being injected (tag..CR)
 
 
 pub start(mode) : cog
@@ -83,6 +84,7 @@ pub start(mode) : cog
   mbox[2] := @ring
   mbox[3] := @stage
   mbox[4] := clkfreq / 1000                                   ' clock ticks per millisecond
+  mbox[5] := 0                                                ' no injection pending
 
   rd_idx  := 0
   n_over  := 0
@@ -139,23 +141,114 @@ pub overflows() : n
   return n_over
 
 
-con { injection API -- stubs, implemented next stage (needs a TX queue to the forwarder) }
+con { injection API -- P2-originated HEAD->BODY frames }
 
-pub key(code)
-  '' TODO: queue a HEAD->BODY frame [code, 0x0D] to the deck.
+  '' Frames are queued whole, only between the real head's own frames, so the two never
+  '' interleave.  Methods return TRUE once the forwarder has accepted the frame.
 
-pub tune(step)
-  '' TODO: queue encoder 0x8F + step.
+  KEY_FIRST = $81                                             ' button codes accepted by key()
+  KEY_LAST  = $9E
+  KEY_END   = $B0                                             ' end-of-burst marker after a button
 
-pub knob(which, level)
-  '' TODO: queue analog control (SQL_A/VOL_A/SQL_B/VOL_B) position.
+pub power(on) : ok | c, w, t, ^rxframe f
 
-pub inject_body(tag, p_payload, len)
-  '' TODO: queue a generic HEAD->BODY frame.
+  '' Power the deck on/off as the head's PWR button does: [0x80]"1" / [0x80]"0".
+  '' In standby the deck sleeps: a bare 0x0D wakes it, and it answers with a bare 0x0D.
+  '' The "on" must follow that answer at once; ~110 ms later the real head asks for the
+  '' power state, the deck says "off", and it sleeps again.  FALSE = deck did not answer.
+
+  ifnot on
+    c := "0"
+    return inject_body($80, @c, 1)
+
+  w := mbox[1]                                                ' watch the ring from here (read-only)
+  ifnot inject($0D, 0, 0, 1)
+    return false
+
+  t := getct()
+  repeat
+    if w <> mbox[1]
+      [f] := @ring[w++ & RING_MASK]
+      if (f.dir == DIR_BODY) and (f.attr & ATTR_CR)
+        quit
+    elseif (getct() - t) > clkfreq / 4
+      return false
+
+  c := "1"
+  return inject_body($80, @c, 1)
+
+
+pub key(code) : ok
+
+  '' Press a button ($81..$9E): sends [code] then the [0xB0] end-of-burst marker.
+
+  if (code < KEY_FIRST) or (code > KEY_LAST) or (code == $8F)
+    return false
+  if inject_body(code, 0, 0)
+    return inject_body(KEY_END, 0, 0)
+
+
+pub tune(step) : ok
+
+  '' Turn the tuning encoder: +n = up, -n = down (clicks).
+
+  return inject_hex($8F, step)
+
+
+pub knob(which, level) : ok
+
+  '' Set an analog control: which = $C0 SQL A, $C1 VOL A, $C2 SQL B, $C3 VOL B.
+
+  if (which < $C0) or (which > $C3)
+    return false
+  return inject_hex(which, 0 #> level <# ((which & 1) ? $3F : $1F))
+
+
+pri inject_hex(tag, value) : ok | c
+
+  '' Payload = one byte sent as two ASCII hex digits.
+
+  c.byte[0] := hexdigit(value >> 4)
+  c.byte[1] := hexdigit(value)
+  return inject_body(tag, @c, 2)
+
+
+pri hexdigit(n) : c
+
+  n &= $F
+  return (n < 10) ? n + "0" : n - 10 + "A"
+
+
+pub inject_body(tag, p_payload, len) : ok
+
+  '' Queue one HEAD->BODY frame: tag, payload, 0x0D.  FALSE = too long or not accepted.
+
+  return inject(tag, p_payload, len, len + 2)
+
+
+pri inject(tag, p_payload, len, total) : ok | t
+
+  '' Hand total bytes of [tag][payload][0x0D] to the forwarder (total = 1: tag byte alone).
+
+  if (fw_cog == 0) or (len < 0) or (len > MAXPAY)
+    return false
+
+  injbuf[0] := tag
+  if len
+    bytemove(@injbuf + 1, p_payload, len)
+  injbuf[len + 1] := $0D
+  mbox[5] := (total << 20) | @injbuf
+
+  t := getct()
+  repeat while mbox[5]
+    if (getct() - t) > clkfreq / 10                           ' 100 ms: withdraw the request
+      mbox[5] := 0
+      return false
+  return true
+
 
 pub inject_head(tag, p_payload, len)
   '' TODO: queue a generic BODY->HEAD frame (display testing).
-
 
 dat { transparent forwarder + frame assembler + ms clock (PASM2) }
 
@@ -185,6 +278,9 @@ forwarder     mov       adr_wr, ptra
               getct     ctprev
               mov       msnow, #0
               mov       tickacc, #0
+              mov       q_wr, #0                                ' HEAD->BODY queue (LUT) empty
+              mov       q_rd, #0
+              mov       h_last, #0
 
               ' ---- receive smart pins (P1 body-in, P3 head-in) ----
               fltl      #PIN_BODY_IN
@@ -232,14 +328,51 @@ fwd_loop
 .chk_head
               ' ---- HEAD -> BODY ----
               testp     #PIN_HEAD_IN            wc
-        if_nc jmp       #fwd_loop
+        if_nc jmp       #.chk_inject
               rdpin     rxb, #PIN_HEAD_IN
               shr       rxb, #24
-              wypin     rxb, #PIN_BODY_OUT                      ' forward now (passthrough)
+              mov       val, rxb
+              call      #q_put                                  ' queue for the deck ...
+              call      #q_send                                 ' ... and forward now if TX is idle
+              mov       h_last, msnow
               mov       curdir, #DIR_HEAD
               call      #frameByte
 
+.chk_inject
+              ' ---- P2-originated HEAD -> BODY frame, only between the head's own frames ----
+              rdlong    injreq, ptra[5]         wz              ' len<<20 | @bytes, 0 = none
+        if_z  jmp       #.drain
+              tjz       h_len, #.inject                         ' head is between frames
+              mov       t0, msnow
+              sub       t0, h_last
+              cmp       t0, #20                 wc              ' or left a stale partial (>= 20 ms old)
+        if_b  jmp       #.drain
+.inject       mov       injptr, injreq
+              zerox     injptr, #19
+              shr       injreq, #20
+.injcpy       rdbyte    val, injptr
+              call      #q_put
+              add       injptr, #1
+              djnz      injreq, #.injcpy
+              wrlong    #0, ptra[5]                             ' accepted
+
+.drain        call      #q_send
               jmp       #fwd_loop
+
+'' q_put -- append val to the HEAD->BODY queue (512-byte LUT ring)
+q_put         wrlut     val, q_wr
+              add       q_wr, #1
+        _ret_ and       q_wr, #$1FF
+
+'' q_send -- if TX to the deck is idle, send the oldest queued byte
+q_send        cmp       q_rd, q_wr              wz
+        if_z  ret
+              rqpin     t0, #PIN_BODY_OUT       wc              ' C = still shifting
+        if_c  ret
+              rdlut     val, q_rd
+              wypin     val, #PIN_BODY_OUT
+              add       q_rd, #1
+        _ret_ and       q_rd, #$1FF
 
 '' frameByte -- fold rxb (direction=curdir) into that direction's staging frame;
 '' commit a complete rxframe to the ring on a terminator / standalone byte.
@@ -391,5 +524,10 @@ hubp          res       1
 ci            res       1
 val           res       1
 t0            res       1
+q_wr          res       1                                      ' HEAD->BODY queue indices
+q_rd          res       1
+h_last        res       1                                      ' ms of last byte from the head
+injreq        res       1
+injptr        res       1
 
               fit
