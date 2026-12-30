@@ -14,8 +14,9 @@
 ''     p := scr.buffer()                    ' 60 bytes/row, MSB = leftmost, 1 = dark
 ''     k := scr.touch_key(x, y)             ' head keycode under a touch, 0 = none
 ''
-''   Screens: off, main (+[F] labels), power-on/packet notices, APRS popup, packet detail and
-''   list, menu (browse, value, short/long text, position, key-function table).
+''   Screens: off, main (+[F], long-[F], selection, PM and lock labels), notices, APRS popup,
+''   packet detail and list, packet monitor, DX list, messages, position, and the menu (browse,
+''   value, short/long text, position, key-function table).
 ''   Layouts follow photos of the real head; see tmd700_menu.md and tmd700_tag_reference.md.
 ''
 ''   The 6x8 font is Cluso99's 5x7 font from ili9486_xpt2046.spin2 (MIT, see that file).
@@ -42,9 +43,11 @@ con { internal }
   NDET    = 14                                                 ' packet detail fields `0..`9 `A..`D
   DLEN    = 48
   NLIST   = 5                                                  ' packet list rows
-  LLEN    = 32
+  LLEN    = 36
 
   G_RIGHT = $06                                                ' glyph codes used by the deck
+  G_PAGE  = $07
+  G_FROM  = $08
   G_LEFT  = $0F
   G_DASH  = $14
   G_UP    = $18                                                ' our own
@@ -61,6 +64,7 @@ con { internal }
   SOFT_H  = 44
   EDIT_Y  = 222                                                ' text editor keys
   EDIT_H  = 44
+  FIVE_X  = 400 - 80                                           ' list jump keys, top right
   LONG_Y  = 72                                                 ' long text: first line, line pitch
   LONG_DY = 37
 
@@ -80,7 +84,14 @@ var
   byte  det[NDET * DLEN]
   byte  lst[NLIST * LLEN]
   byte  lst_hl
+  byte  mon[NLIST * LLEN]                                      ' packet monitor lines
+  byte  dxl[NLIST * LLEN]                                      ' DX list rows
+  byte  dx_hl
+  byte  msl[NLIST * LLEN]                                      ' message list rows
+  byte  ms_hl
   byte  sides                                                  ' side keys / bands currently touchable
+  byte  fives                                                  ' list jump keys touchable
+  byte  extra                                                  ' seventh key touchable
   byte  editing                                                ' text editor keys touchable
   long  p_soft                                                 ' current bottom labels (6 x 6 chars)
   byte  num[8]
@@ -92,6 +103,9 @@ pub start()
   bytefill(@st, 0, (TAG_HI - TAG_LO + 1) * SLOT)
   bytefill(@det, 0, NDET * DLEN)
   bytefill(@lst, 0, NLIST * LLEN)
+  bytefill(@mon, 0, NLIST * LLEN)
+  bytefill(@dxl, 0, NLIST * LLEN)
+  bytefill(@msl, 0, NLIST * LLEN)
   p_soft := @k_none
   sides := false
 
@@ -122,6 +136,26 @@ pub feed(p, len) | t, i
     i := byte[p][2] - "1"
     if (len > 3) and (i >= 0) and (i < NLIST)
       store(@lst + i * LLEN, p + 3, len - 3, LLEN)
+    return
+
+  if t == "w" and len >= 2                                     ' DX list, same scheme
+    dx_hl := byte[p][1] - "0"
+    i := byte[p][2] - "1"
+    if (len > 3) and (i >= 0) and (i < NLIST)
+      store(@dxl + i * LLEN, p + 3, len - 3, LLEN)
+    return
+
+  if t == "r" and len >= 2                                     ' message list
+    ms_hl := byte[p][1] - "0"
+    i := byte[p][2] - "1"
+    if (len > 3) and (i >= 0) and (i < NLIST)
+      store(@msl + i * LLEN, p + 3, len - 3, LLEN)
+    return
+
+  if t == "y" and len >= 3                                     ' packet monitor: row, "0", 31 characters
+    i := byte[p][1] - "1"
+    if (i >= 0) and (i < NLIST)
+      store(@mon + i * LLEN, p + 3, len - 3, LLEN)
     return
 
   store(tag(t), p + 1, len - 1, SLOT)
@@ -156,6 +190,8 @@ pub draw(blink) | s
   p_soft := @k_none
   sides := false
   editing := false
+  fives := false
+  extra := false
 
   if byte[tag("0")] <> "1"                                     ' radio off: only the power key
     sides := true
@@ -169,6 +205,29 @@ pub draw(blink) | s
             draw_detail()
     "3"   : draw_status()
             draw_list()
+    "W"   : draw_status()
+            draw_lines(@mon, 0)
+            p_soft := @k_monitor
+    "U"   : draw_status()
+            draw_lines(@dxl, dx_hl)
+            five_keys()
+            seventh(string("CLR"))
+            p_soft := @k_dx
+    "O"   : draw_status()
+            draw_message_menu()
+    "P"   : draw_status()
+            draw_lines(@msl, ms_hl)
+            seventh(string("POS"))
+            p_soft := @k_msglist
+    "Q"   : draw_status()
+            text(4, 40, tag("s"), 29, 2, 3)                    ' marker, icon, number, sender, time
+            repeat s from 0 to 2
+              text(16, 92 + s * 48, (strsize(tag("s")) > 44 + s * 23) ? tag("s") + 44 + s * 23 : @k_none + 36, 23, 3, 4)
+            seventh(string("POS"))
+            p_soft := @k_msg
+    "L"   : heading(MY1, string("MY POSITION"), true)
+            draw_position(tag("p"))
+            p_soft := @k_menu
     other : draw_status()
             draw_main(blink)
 
@@ -179,18 +238,31 @@ pub draw(blink) | s
 
 pri draw_status() | p
 
-  '' Top line: TNC state, bulletin count, packet rate.
+  '' Top line: mute, TNC mode, unread message count, packet rate.  Blank with the TNC off.
 
-  p := tag("6")
-  case byte[p][2]
-    "1" : text(84, 4, string("TNC APRS"), 8, 2, 2)
-    "2" : text(84, 4, string("SKYTRP"), 6, 2, 2)
-    other : return
-  p := tag("m")
-  if byte[p][0] and ((byte[p][0] <> "0") or (byte[p][1] <> "0"))
-    glyph(196, 4, "b", 2, 2)
-    text(208, 4, p, 2, 2, 2)
-  text(336, 4, byte[tag("[")] == "4" ? string("9600") : string("1200"), 4, 2, 2)
+  if byte[tag("5")] == "2"
+    text(424, 4, string("MUTE"), 4, 2, 2)
+  ifnot tnc_on()
+    return
+
+  if byte[tag("6")][2] == "2"
+    text(84, 4, string("SKYTRP"), 6, 2, 2)
+  elseif byte[tag("3")] == "2"
+    text(84, 4, string("TNC PKT"), 7, 2, 2)
+  else
+    text(84, 4, string("TNC APRS"), 8, 2, 2)
+    p := tag("m")
+    if byte[p][0] and ((byte[p][0] <> "0") or (byte[p][1] <> "0"))
+      glyph(196, 4, G_PAGE, 2, 2)
+      text(208, 4, p, 2, 2, 2)
+  text(248, 4, (byte[tag("[")] & 4) ? string("9600") : string("1200"), 4, 2, 2)
+
+
+pri tnc_on() : yes
+
+  '' Display state 20 = main screen with the TNC off.
+
+  return byte[tag("2")] <> "0"
 
 
 pri draw_main(blink) | e, m, popup
@@ -206,23 +278,7 @@ pri draw_main(blink) | e, m, popup
     text(BAND_AX, 148, tag("T") + 35, 11, 2, 3)
     p_soft := @k_popup
   else
-    sides := true
-    if m == "1"
-      p_soft := @k_func
-      side_key(0, 0, @s_cin)
-      side_key(0, 1, @s_mtov)
-      side_key(0, 2, @s_min)
-      side_key(1, 1, @s_pin)
-      side_key(1, 2, @s_abc)
-    else
-      p_soft := @k_main
-      side_key(0, 0, @s_call)
-      side_key(0, 1, @s_vfo)
-      side_key(0, 2, @s_mr)
-      side_key(1, 1, @s_pm)
-      side_key(1, 2, @s_mnu)
-    side_key(1, 0, @s_pwr)
-
+    main_keys(m)
     if byte[tag("V")] == "1"                                   ' notice (OPENING TNC, packet heard)
       text(BAND_AX, 112, tag("V") + 2, 11, 2, 3)
       text(BAND_AX, 148, tag("V") + 13, 11, 2, 3)
@@ -233,45 +289,82 @@ pri draw_main(blink) | e, m, popup
     draw_band(BAND_BX, 1, e, blink)
 
 
-pri draw_band(x, b, e, blink) | p, i, c, gx, n
+pri main_keys(m)
+
+  '' Labels for the display mode in tag 4.  Selection modes have no side keys.
+
+  case m
+    "1"      : p_soft := @k_func                               ' [F]
+               side_key(0, 0, @s_cin)
+               side_key(0, 1, @s_mtov)
+               side_key(0, 2, @s_min)
+               side_key(1, 1, @s_pin)
+               side_key(1, 2, @s_abc)
+    "2"      : p_soft := @k_func2                              ' [F] held 1 s
+               side_key(0, 2, @s_tnc)
+               side_key(1, 2, @s_dx)
+    "5"      : p_soft := @k_select                             ' step, dimmer
+               return
+    "6"      : p_soft := @k_tone                               ' tone / CTCSS / DCS choice
+               return
+    "8"      : p_soft := @k_pm                                 ' programmable memory
+               return
+    "9", "E" : p_soft := @k_lock                               ' locked: F stays usable for unlocking
+               text(216, SOFT_Y + 14, string("LOCK"), 4, 2, 2)
+               return
+    other    : p_soft := @k_main
+               side_key(0, 0, @s_call)
+               side_key(0, 1, @s_vfo)
+               side_key(0, 2, @s_mr)
+               side_key(1, 1, @s_pm)
+               side_key(1, 2, @s_mnu)
+  side_key(1, 0, @s_pwr)
+  sides := true
+
+
+pri draw_band(x, b, e, blink) | p, i, c, gx, n, mask
 
   '' One band.  b = 0 for A, 1 for B; the tag letters come in A/B pairs.
 
   if (e & 1) == b
     boxed(x, 30, string("PTT"), 3)
   elseif ((e >> 1) & 1) == b
-    boxed(x, 30, string("CTRL"), 4)
+    text(x, 30, string("Ctrl"), 4, 2, 2)
 
   c := byte[tag(b ? "C" : "B")]
   glyph(x + 156, 30, lookup(c - "0" + 1 : "H", "M", "L"), 2, 2)
 
-  c := byte[tag(b ? "A" : "@")]                                ' tone, shift, reverse
+  c := byte[tag(b ? "A" : "@")]                                ' tone, shift, reverse: same row as PTT
   case c
-    "1" : text(x, 56, string("T"), 1, 2, 2)
-    "2" : text(x, 56, string("CT"), 2, 2, 2)
-    "3" : text(x, 56, string("DCS"), 3, 2, 2)
+    "1" : text(x + 52, 30, string("T"), 1, 2, 2)
+    "2" : text(x + 52, 30, string("CT"), 2, 2, 2)
+    "3" : text(x + 52, 30, string("DCS"), 3, 2, 2)
   c := byte[tag(b ? "E" : "D")]
   case c
-    "1" : glyph(x + 48, 56, "+", 2, 2)
-    "2" : glyph(x + 48, 56, "-", 2, 2)
+    "1" : glyph(x + 96, 30, "+", 2, 2)
+    "2" : glyph(x + 96, 30, "-", 2, 2)
   c := byte[tag(b ? "G" : "F")]
   case c
-    "1" : glyph(x + 72, 56, "R", 2, 2)
-    "2" : text(x + 72, 56, string("ASC"), 3, 2, 2)
-  if b == 0 and byte[tag("6")][2] == "1"
-    boxed(x + 156, 56, string("D"), 1)                         ' data band
+    "1" : glyph(x + 132, 30, "R", 2, 2)
+    "2" : text(x + 112, 30, string("ASC"), 3, 2, 2)
+  c := byte[tag("[")] & 3                                      ' data band: 0 = A, 1 = B (2, 3 = split, unverified)
+  if tnc_on() and ((c == b) or (c >= 2))
+    boxed(x + 156, 56, string("D"), 1)
 
   p := tag(b ? "Q" : "P")                                      ' memory channel (after [F]: marker, blinking) and name
   if byte[p][0] == "<"
     glyph(x + 36, 84, G_RIGHT, 2, 3)
-  ifnot (byte[p][0] == "<") and blink
+  if byte[p][0] <> "8" and not ((byte[p][0] == "<") and blink) ' "8" = tone number, not shown
     text(x, 84, p + 1, 3, 2, 3)
   text(x + 48, 84, tag(b ? "S" : "R") + 1, 9, 2, 3)
 
   p := tag(b ? "O" : "N")                                      ' flag, 7 large characters, 2 small
+  mask := blink ? blink_mask(tag(b ? "I" : "H")) : 0
   gx := x
   repeat i from 1 to strsize(p) - 1
     c := byte[p][i]
+    if (mask >> (i - 1)) & 1
+      c := (c == ".") ? $01 : " "                               ' (0x01: blank, dot-sized)
     if i > 9
       quit
     if i > 7
@@ -280,6 +373,8 @@ pri draw_band(x, b, e, blink) | p, i, c, gx, n
     elseif c == $12                                            ' small leading "12"
       text(gx, 122, string("12"), 2, 2, 3)
       gx += 24
+    elseif c == $01
+      gx += 12
     elseif (c == ".") or (c == $15)                            ' 0x15 = AM: shown as "_"
       glyph(gx - 6, 122, (c == ".") ? "." : "_", 4, 8)
       gx += 12
@@ -300,10 +395,13 @@ pri draw_band(x, b, e, blink) | p, i, c, gx, n
       else
         fill(x + i * 24, 242, 20, 2)
 
-  if byte[tag("5")] == "2"
-    text(x + 84, 206, string("MUTE"), 4, 2, 2)
-  if b == 0 and lookdown(byte[tag("4")] : "9", "E")
-    text(x + 108, 56, string("LOCK"), 4, 2, 2)
+
+pri blink_mask(p) : m | i
+
+  '' Tags H / I: three characters "0"+4 bits, lowest first; bit n = character n of the field blinks.
+
+  repeat i from 2 to 0
+    m := (m << 4) | ((byte[p][i] - "0") & $F)
 
 
 pri draw_menu(blink) | b, c, group, focus, x
@@ -365,15 +463,17 @@ pri draw_menu(blink) | b, c, group, focus, x
 
 pri editor_keys() | i
 
-  '' Text editor: its own bottom keys, plus character set / pick / case (the head's side keys).
+  '' Text editor: its own bottom keys, plus character set / pick / case (the head's side keys)
+  '' and clear (its Vol A press).
 
   p_soft := @k_text
   editing := true
-  repeat i from 0 to 2
+  repeat i from 0 to 3
     fill(i * 80 + 2, EDIT_Y, 76, EDIT_H)
   text(22, EDIT_Y + 14, string("ABC"), 3, 2, 2)
   text(96, EDIT_Y + 14, string("CHAR"), 4, 2, 2)
   text(182, EDIT_Y + 14, string("A/a"), 3, 2, 2)
+  text(262, EDIT_Y + 14, string("CLR"), 3, 2, 2)
 
 
 pri heading(y, p_str, marker)
@@ -466,6 +566,8 @@ pri field(i) : p
 pri draw_list() | i, y, p
 
   p_soft := @k_list
+  five_keys()
+  seventh(string("CLR"))
   repeat i from 0 to NLIST - 1
     p := @lst + i * LLEN
     y := 32 + i * 44
@@ -476,6 +578,54 @@ pri draw_list() | i, y, p
     text(18, y, p, 12, 3, 4)                                   ' index:callsign
     text(252, y, p + 13, 5, 3, 4)                              ' time
     text(356, y, p + 19, 8, 2, 4)                              ' type
+
+
+pri seventh(p_str)
+
+  '' Extra key the head labels at the far right of the bottom row (its Vol A press).
+
+  extra := true
+  fill(2, 2, 72, 24)
+  text(20, 6, p_str, 3, 2, 2)
+
+
+pri five_keys()
+
+  '' List side keys: jump five entries (the head's CALL and VFO positions).
+
+  fives := true
+  boxed_key(FIVE_X, G_UP)
+  boxed_key(FIVE_X + 80, G_DOWN)
+
+
+pri boxed_key(x, arrow)
+
+  fill(x, 2, 72, 24)
+  glyph(x + 24, 6, "5", 2, 2)
+  glyph(x + 36, 6, arrow, 2, 2)
+
+
+pri draw_lines(p, hl) | i
+
+  '' Five plain lines of up to 31 characters; hl = marked line (1..5) or 0.
+
+  repeat i from 0 to NLIST - 1
+    if i + 1 == hl
+      glyph(4, 40 + i * 44, G_RIGHT, 2, 3)
+    text(20, 40 + i * 44, p + i * LLEN, 31, 2, 3)
+
+
+pri draw_message_menu() | i
+
+  '' Message menu: q = highlighted entry.
+
+  i := byte[tag("q")] - "1"
+  if (i >= 0) and (i < 3)
+    glyph(MX, 36 + i * 60, G_RIGHT, 4, 6)
+  text(MX + 24, 36, string("LIST"), 4, 4, 6)
+  text(MX + 24, 96, string("INPUT"), 5, 4, 6)
+  text(MX + 24, 156, string("TRANSMIT"), 8, 4, 6)
+  p_soft := @k_message
 
 
 pri draw_soft() | i, p, n
@@ -514,8 +664,12 @@ pub touch_key(x, y) : k | row
   if y >= SOFT_Y
     k := x / 80
     return label_len(p_soft + k * 6) ? $87 + k : 0
-  if editing and (y >= EDIT_Y) and (x < 240)
-    return lookupz(x / 80 : $85, $83, $84)
+  if editing and (y >= EDIT_Y) and (x < 320)
+    return lookupz(x / 80 : $85, $83, $84, $8D)
+  if extra and (y < 32) and (x < 80)
+    return $8D
+  if fives and (y < 32) and (x >= FIVE_X)
+    return (x < FIVE_X + 76) ? $85 : $83
   ifnot sides
     return 0
 
@@ -564,6 +718,9 @@ pri glyph(x, y, c, sx, sy) | p, r, bits, i, a, v
     "!".."~"  : p := @font + (c - " ") * 8
     G_RIGHT   : p := @g_tri_r
     G_LEFT    : p := @g_tri_l
+    G_PAGE    : p := @g_page_
+    G_FROM    : p := @g_from_
+    $FF       : p := @font + ("y" - " ") * 8
     G_DASH    : p := @g_low
     G_UP      : p := @g_up_
     G_DOWN    : p := @g_dn_
@@ -626,9 +783,19 @@ pri dec2(p) : n
 
 dat { labels }
 
-k_none    byte  "                                    "
+k_none    byte  "                                    ", 0
 k_main    byte  "F     TONE  REV   LOW   MUTE  CTRL  "
 k_func    byte  "F OFF T.SEL SHIFT STEP  VISUALDIM   "
+k_func2   byte  "F OFF LIST  P.MON BCON  MSG   POS   "
+k_select  byte  "ESC         ", G_UP, "     ", G_DOWN, "           OK    "
+k_tone    byte  "ESC         ", G_UP, "     ", G_DOWN, "     SCAN  OK    "
+k_pm      byte  "OFF   1     2     3     4     5     "
+k_lock    byte  "F                                   "
+k_monitor byte  "ESC                           HOLD  "
+k_message byte  "ESC         ", G_UP, "     ", G_DOWN, "           OK    "
+k_dx      byte  "ESC   DEL   ", G_UP, "     ", G_DOWN, "           OK    "
+k_msglist byte  "BACK  DEL   ", G_UP, "     ", G_DOWN, "     MSG   OK    "
+k_msg     byte  "BACK  DEL   ", G_UP, "     ", G_DOWN, "     MSG         "
 k_popup   byte  "ESC                           DETAIL"
 k_menu    byte  "ESC   BACK  ", G_UP, "     ", G_DOWN, "           OK    "
 k_text    byte  "BACK  DEL   ", G_ARR_L, "     ", G_ARR_R, "     INS   OK    "
@@ -650,6 +817,8 @@ s_mtov    byte  "M", G_RIGHT, "V", 0
 s_min     byte  "M.IN", 0
 s_pin     byte  "P.IN", 0
 s_abc     byte  "ABC", 0
+s_tnc     byte  "TNC", 0
+s_dx      byte  "DX", 0
 
 dat { menu names exactly as the head shows them; key = group, category, item }
 
@@ -759,6 +928,8 @@ dat { font: 8 rows per character, bit 5 = leftmost pixel }
 
 g_tri_r   byte  $20,$30,$38,$3C,$38,$30,$20,$00
 g_tri_l   byte  $02,$06,$0E,$1E,$0E,$06,$02,$00
+g_page_   byte  $1C,$16,$1E,$12,$12,$12,$1E,$00
+g_from_   byte  $00,$04,$0C,$1E,$0C,$04,$00,$00
 g_low     byte  $00,$00,$00,$00,$00,$00,$1E,$00
 g_up_     byte  $08,$1C,$2A,$08,$08,$08,$08,$00
 g_dn_     byte  $08,$08,$08,$08,$2A,$1C,$08,$00

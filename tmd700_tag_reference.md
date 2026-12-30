@@ -27,6 +27,7 @@ The `4` tag signals the current display context. The head uses this to know how 
 | Value | Meaning |
 |-------|---------|
 | `40` | Normal VFO/MR display |
+| `42` | [F] held 1 s: LIST / P.MON / BCON / MSG / POS labels |
 | `48` | PM selection mode active |
 | `41` | `[F]` function key just pressed (menu hint active) |
 | `45` | General encoder-driven list selection (step size, DIM level — any encoder-pick-from-list mode) |
@@ -74,7 +75,7 @@ Tags `N`, `O`, `P`, and `Q` are context-sensitive — they carry different data 
 | `@` | Band A tone mode | `0`=off, `1`=Tone, `2`=CTCSS, `3`=DCS | See Appendix A for full tone/DCS tables. |
 | `A` | Band B tone mode | `0`=off, `1`=Tone, `2`=CTCSS, `3`=DCS | Band B equivalent of `@`. Confirmed Scenario7_Band_B.csv. |
 | `=` | PTT × Control × Display band state | `0`=dual/PTT-A/Ctrl-A; `1`=dual/PTT-B/Ctrl-A; `2`=dual/PTT-A/Ctrl-B; `3`=dual/PTT-B/Ctrl-B; `4`=single-band-A/PTT-A/Ctrl-A; `7`=single-band-B/PTT-B/Ctrl-B | 3-bit field: Bit0(+1)=PTT on Band B; Bit1(+2)=Control on Band B; Bit2(+4)=Single-band display active. Toggled by long-hold VOL A (`0x9D`) or VOL B (`0x9E`). Values 5 and 6 theoretically possible but not yet observed. Confirmed Scenario13_V1.csv. |
-| `3` | PM active status | `31`=no PM active (normal); `32`=PM1 active | Part of full state dump on PM recall and PM OFF. Confirmed ScenarioPM_V1.csv. |
+| `3` | TNC mode | `31`=APRS; `32`=packet ("TNC PKT") | **Corrected 2026-12-30** (was read as PM status). Changes when the TNC key is cycled APRS → packet → off. Not resent when the TNC turns off: see display state `20`. |
 | `4` | Display mode indicator | `40`, `41`, `45`, `46` | See Display Mode table above. Also used during frequency range cycling. |
 | `B` | Band A TX power level | `B0`=High; `B1`=Medium (boot default); `B2`=Low | Cycle confirmed M→L→H→M: B1→B2→B0→B1. Both bands boot at Medium. Confirmed Scenario12_V1.csv. |
 | `C` | Band B TX power level | `C0`=High; `C1`=Medium (boot default); `C2`=Low | Band B equivalent of `B`. Same cycle and encoding. |
@@ -83,11 +84,11 @@ Tags `N`, `O`, `P`, and `Q` are context-sensitive — they carry different data 
 | `F` | Band A REV / ASC status | `F0`=normal; `F1`=REV active (N shows offset/input freq); `F2`=ASC active (N reverts to simplex freq) | 3-state field. REV → F1; long-hold REV (ASC) → F2; cancel → F0 directly. Confirmed Scenario9 and Scenario10. |
 | `G` | Band B REV / ASC status | `G0`=normal; `G1`=REV active; `G2`=ASC active | Band B equivalent of `F`. Same 3-state encoding. Confirmed Scenario10_V1.csv. |
 | `5` | Mute status | `50`=mute OFF (normal); `52`=mute ON | Retroactively explains `50` appearing in PM recall dumps and boot state dump. Confirmed ScenarioMUTE_V1.csv. |
-| `H` | Band A menu/selection display | `H?30` in selection mode; `H000` on exit | `0x3F`=cursor/selection indicator displayed while in menu mode. |
-| `I` | Band B menu/selection display | `I?30` in selection mode; `I000` on exit | Band B equivalent of `H`. |
+| `H` | Band A blink mask | `H070`, `H?30`; `H000`=nothing blinks | **Decoded 2026-12-30.** Three characters, each `0` + 4 bits, lowest group first: bit n = character n of the `N` field (after its flag) blinks. `070` = characters 4-6 (the number in `DIM   1`); `?30` = characters 0-5. |
+| `I` | Band B blink mask | `I?30`; `I000` | Same as `H`, for the `O` field. |
 | `J` | Band A RX/TX status | `J0`=squelch closed; `J1`=squelch open (signal present); `J2`=transmitting | 3-state. During TX, body also sends L tag showing TX power level. Confirmed ScenarioTX_V1.csv. |
 | `K` | Band B BUSY indicator | `K1`=squelch open; `K0`=squelch closed | Band B equivalent of `J`. |
-| `2` | Display state indicator | `20`=single-band display mode; `21`=normal dual-band VFO/MR; `22`=menu mode | Confirmed Scenario13_V1.csv. Boot dump appearance sets initial display state. |
+| `2` | Display state indicator | `20`=main, TNC off; `21`=main, TNC on; `22`=menu; `23`=APRS list; `2L`=position; `2N`=packet detail; `2O`=message menu; `2P`=message list; `2Q`=message; `2U`=DX list; `2W`=packet monitor | **Extended and corrected 2026-12-30.** With `20` the head blanks the whole TNC line and the "D" mark. Single-band display is bit 2 of `=`, not this tag. |
 | `0` | Power state indicator | `00`=standby (DC applied, last state OFF); `01`=powered on and active | Body checks stored last-power-state in SPI EEPROM on DC application. If last OFF → `00` (standby); head must send `[0x0D]` (power button) to trigger `01`+state dump. If last ON → `01` immediately, state dump follows ~100ms later without button press. The `[0x0D]` handshake only occurs on soft power-on via button. Confirmed powerapplied-thenpresspower.csv and powerapplied-laststatepowedon.csv. |
 | `1` | Unknown (boot state) | `11` observed in every boot dump, after `d` tag | Payload always `1` in all captures. Appears between power-on message and mute status. Meaning unclear — possibly display layout or configuration flag. Confirmed in factory-default boot. |
 | `;` | Illumination / DIM level | `;0`=DIM OFF; `;1`=DIM level 1 (boot default); `;2`=DIM 2; `;3`=DIM 3; `;4`=DIM 4 | Confirmed Scenario17_V1.csv. DIM adjusted via [F]+[OK/CTRL]. (The boot-burst `0x80` payload is power state, not DIM — see `0x80`.) |
@@ -97,6 +98,12 @@ Tags `N`, `O`, `P`, and `Q` are context-sensitive — they carry different data 
 | `T` | APRS received-station popup | `T10[0x06]KM4BJZ-2[0x00]  ...Grundy County ARES...`; `T0`=clear | Carries a decoded APRS packet for on-screen display. Format: `T10` + `0x06` (field-start, same marker as text-edit) + station callsign + `0x00` + comment/status text (fixed-width, space-padded to display columns; `0x00` pads, `0x7F` seen for special glyphs). Accompanied by display-mode `4C`; `T0` + `40` clears the popup. Confirmed 2026-07-04 via P2 MITM on live 144.390 traffic. |
 | `` ` `` | APRS packet DETAIL view (0x60) | `` `1N4CKV-1``; `` `4EM66HJ``; `` `7N 36[0xDF]22.50'``; `` `Cpw25W h0080' ant6dB omni`` | Sub-indexed: `` `X `` where X = `0`..`C`,`D` selects a field of the full station detail. Observed: `` `1 ``=callsign, `` `2 ``=time heard, `` `4 ``=grid square, `` `5 ``=distance, `` `7 ``=latitude, `` `8 ``=longitude, `` `9 ``=comment/status text, `` `B ``=station type (FIXED/MOVING/Mic-E/…), `` `C ``=capability field — **PHG** for fixed stations (`pw25W h0080' ant6dB omni`) or **course/speed** for moving (`cse247[0xDF] s000m`); `` `0 ``=list index/packet#; `` `3/`6/`A/`D `` = misc flags (TBD). Fields confirmed by comparing a FIXED vs MOVING station. `[0xDF]`=degree symbol. Entered from an APRS popup by pressing **Details** (`0x8C`); display-state → `2N`. Confirmed 2026-07-06. |
 | `o` | APRS packet LIST view (0x6F) | `o11 1:WA4HR-2[0x00][0x00] 23:03 MOVING`; bare `o2` = move highlight to row 2 | Lowercase o (distinct from `O`=VFO B). Format: `o` + **highlight-row(1–5)** + **line-row(1–5)** + ` <index>:<callsign> <time> <type>`. A bare `oN` moves the cursor highlight to row N without redrawing content. Scrolled with the **tuning encoder `0x8F`** (01=up, FF=down); deck manages a scrolling window over the full buffer (40+ entries). Station types: FIXED/MOVING/Mic-E/WEATHER/OBJECT/STATUS/TM-D700/TH-D7/COMPRESS. Reached via **Back** (`0x87`) from detail; display-state → `23`. Confirmed 2026-07-06. |
+| `m` | Unread message count | `m05`; `m04` after opening one message | Shown after a page icon on the TNC line; hidden when `00`. Confirmed 2026-12-30. |
+| `q` | Message menu | `q1` | Highlighted entry: 1=LIST, 2=INPUT, 3=TRANSMIT (names drawn by the head). Display state `2O`. |
+| `r` | Message list | `r11[0x07] 1:![0x08]BMXSVS[0x00].. 23:02   WARN` | `r` + highlighted row + row (as tag `o`), then 28 characters. `0x07`=page icon (unread; blank once read), `0x08`=received mark. Display state `2P`. |
+| `s` | Message text | `s[0x06][0x07] 1:![0x08]BMXSVS.. 23:02   WARN` + 15 spaces + text | 29-character header, text from character 44, shown 23 per line. Opening a message marks it read. Display state `2Q`. |
+| `w` | DX list | `w11` + 27 characters | Rows as tag `o`. Only seen empty. Display state `2U`. |
+| `y` | Packet monitor | `y20cmd:00:00:41[0x0F]` | `y` + row (1-5) + `0` + 31 characters of raw TNC output. Display state `2W`. |
 | `f` | TX start indicator | *(empty payload)* | Bare tag sent by body at the very start of every transmit event, immediately before the TX-state burst (J2/K2, L/M power level). Confirmed ScenarioTX_V1.csv. |
 | `p` | GPS/position data display | `p00B400   1: [lat/lon 0xFF=unlocked][0xDF=deg sym] OK51OE` | Raw APRS coordinate display in menu 3-4. 0xFF bytes = no GPS lock; 0xDF = degree symbol. Hemisphere may show S instead of N when unprogrammed (GPS not locked). Confirmed ScenarioMenu3. |
 | `z` | APRS beacon comment/message | `z004008 * 1: Life is good !!` (browse); edit uses 0x06/0x14/0x0F cursor encoding | Lowercase z, distinct from uppercase Z. Carries APRS beacon text in menu 3-9. 29-char field. Confirmed ScenarioMenu3. |
@@ -104,7 +111,7 @@ Tags `N`, `O`, `P`, and `Q` are context-sensitive — they carry different data 
 | `c` | Menu value display | `000                FM`; `001      136- 199 MHz`; `009[ctrl]text`=text-edit 9-char field; `EXECUTING`; `CONFIRMING` | Prefix `000`=browse; `001`=saved; `002`=2nd save; `0NN`=text-edit where NN=field character length (009=9-char,010=10-char,015=15-char). Values can be commands: `EXECUTING`=active command running, `CONFIRMING`=awaiting confirmation. |
 | `L` | Band A signal/power meter | RX (J1): `L00`=none...`L70`=full S-meter deflection. TX (J2): `L20`=Low power, `L50`=Medium, `L70`=High | Dual-purpose: S-meter during RX, TX power meter during TX. 2-digit ASCII decimal, ~100-200ms updates. `L00`≠`J0` (squelch hysteresis). Confirmed ScenarioBandA_SMETER and ScenarioTX. |
 | `M` | Band B signal/power meter | RX (K1): `M00`=none...`M70`=full S-meter. TX (K2): `M20`=Low power, `M50`=Medium, `M70`=High | Dual-purpose same as `L`. Band B equivalent. Confirmed ScenarioBandB_SMETER and ScenarioTX. |
-| `Z` | Single/dual-band display indicator | `Z0`=single-band mode active; `Z1`=dual-band display restored | Only observed for Band B single-band toggle. When Band B single-band is activated, Band A (which carries the TNC on 144.390 MHz) is suspended — on returning to dual-band (`Z1`), Band A re-enables and the TNC must re-initialize (`V` shows "OPENING TNC", tag `6` also fires). Band A single-band toggle does not trigger Z because Band A remains active. Confirmed Scenario13_V1.csv. |
+| `Z` | Single/dual-band display indicator | `Z0`=single-band mode active; `Z1`=dual-band display restored | Only observed for Band B single-band toggle. When Band B single-band is activated, Band A (which carries the TNC on 144.390 MHz) is suspended — on returning to dual-band (`Z1`), Band A re-enables and the TNC must re-initialize (`V` shows "OPENING TNC", tag `6` also fires). Band A single-band toggle does not trigger Z because Band A remains active. Confirmed Scenario13_V1.csv. **2026-12-30:** also `Z0` with the TNC off and when the APRS data band is B, so it looks like "Band A carries the active TNC" rather than single/dual display. |
 
 ### Structural / special bytes (BODY→HEAD)
 
@@ -144,6 +151,9 @@ This unifies the previously-listed long-holds and the new codes: `0x99`=REV long
 | `0x8C` | CTRL / OK | CTRL (shift control band) | OK/confirm in menus |
 | `0x8D` | VOL A (rotate=volume, **press**=band select) | Select Band A / move PTT to Band A | — |
 | `0x8E` | VOL B (rotate=volume, **press**=band select) | Select Band B / move PTT to Band B | — |
+| `0x8D` in lists/editors | (seventh label) | CLR in the text editor and APRS/DX lists; POS in messages | CLR confirmed in the text editor only 2026-12-30; it clears the field without saving. |
+| `0x85` / `0x83` in lists | 5↑ / 5↓ | Jump five entries | Confirmed 2026-12-30. |
+| after `0x97` (long [F], mode `42`) | | `0x88` LIST, `0x89` P.MON, `0x8A` BCON (**transmits**), `0x8B` MSG, `0x8C` POS, `0x84` TNC, `0x82` DX | Confirmed 2026-12-30 except BCON (label only). |
 | `0xA7` | F held at power-on | Enter DEMO mode | Sent once, immediately after the power-on handshake, when `[F]` is held down while powering on the head. Body replies `e1` (demo active). Encoding: `0xA7 = 0x87 ([F]) \| 0x20` — the head flags the F-held-at-boot condition with a distinct variant of the normal `[F]` code. Confirmed 2026-07-04 via P2 MITM. |
 | `?` | PM | Unknown keycode | Unknown |
 | `?` | MNU | Unknown keycode | Unknown |
@@ -217,7 +227,7 @@ Observed in boot dump or scenario captures; meaning not yet confirmed:
 | `i` | (blank) | Boot | — |
 | `0xCC` | `8` | Boot | Non-ASCII tag |
 | `1` | `1` | Boot settings block | — |
-| `[` | `0` / `4` | Boot settings block | **Likely resolved — TNC data rate / packet mode:** `[0`=1200 baud, `[4`=9600 baud. Flipped 0→4 the instant the TNC baud was changed to 9600 and persisted across reboots (boot-latched). Drives the `1200`/`9600` status-row annunciator. NOTE: that 9600 change also destabilized the deck (see session note) so needs a clean single-toggle re-confirm. |
+| `[` | `0` / `1` / `4` | Boot settings block, and on change | **Data band and packet rate** (2026-12-30): bit 0 = APRS data band (menu 3-I): `[0`=A, `[1`=B; the head draws the "D" mark on that band. Bit 2 = 9600 bps (`[4` seen). Values 2 and 3 are probably the split "A:TX B:RX" / "A:RX B:TX" choices (not tested). |
 | `<` | `8` | ScenarioMenu (save of menu 1-2 LEVEL 9) | Standalone tag (distinct from `<` as payload char in P<199); fires on menu item save; meaning unclear |
 | `7` | `00` | Boot settings block | Static through TNC enable; likely APRS/packet-RX state (needs live packet) |
 | `X` | `000` | Boot settings block | Static through TNC enable; likely APRS/packet-RX state (needs live packet) |
@@ -246,7 +256,7 @@ Observed in boot dump or scenario captures; meaning not yet confirmed:
 | `1` | BODY→HEAD | Boot state flag (always 1; appears after d tag in state dump) |
 | `;` | BODY→HEAD | Illumination/DIM level (;0=OFF, ;1=DIM1/boot, ;2=DIM2, ;3=DIM3, ;4=DIM4) |
 | `2` | BODY→HEAD | Display state (20=single-band, 21=dual-band VFO, 22=menu) |
-| `3` | BODY→HEAD | PM active status (31=normal, 32=PM1 active) |
+| `3` | BODY→HEAD | TNC mode (31=APRS, 32=packet) |
 | `4` | BODY→HEAD | Display mode indicator |
 | `5` | BODY→HEAD | Mute status (50=off, 52=on) |
 | `H` | BODY→HEAD | Band A menu/selection display field |
@@ -262,7 +272,7 @@ Observed in boot dump or scenario captures; meaning not yet confirmed:
 | `f` | BODY→HEAD | TX start indicator (bare tag, empty payload; precedes TX burst) |
 | `e` | BODY→HEAD | DEMO mode indicator (e1=demo active; demo is head-local after this) |
 | `6` | BODY→HEAD | TNC status (fires on TNC open; `6001` seen with "OPENING TNC"; `6031` at boot) |
-| `m` | BODY→HEAD | TNC status (fires on TNC open; `m00` seen with "OPENING TNC"; `m16` at boot) |
+| `m` | BODY→HEAD | Unread APRS message count |
 | `T` | BODY→HEAD | APRS received-station popup (callsign + comment; display-mode 4C; T0 clears) |
 | `` ` `` | BODY→HEAD | APRS packet DETAIL view (0x60; sub-indexed `` `0 ``..`` `D `` fields; via Details=0x8C) |
 | `o` | BODY→HEAD | APRS packet LIST view (0x6F; `o2N` per line; via Back=0x87 from detail) |
@@ -273,7 +283,7 @@ Observed in boot dump or scenario captures; meaning not yet confirmed:
 | `J` | BODY→HEAD | Band A RX/TX status (J0=closed, J1=RX/open, J2=TX) |
 | `K` | BODY→HEAD | Band B RX/TX status (K0=closed, K1=RX/open, K2=TX) |
 | `L` | BODY→HEAD | Band A S-meter level (L00=none, L70=full; ~100-200ms updates) |
-| `M` | BODY→HEAD | Band B S-meter level — same encoding as L (M00=none, M70=full) |
+| `m` | BODY→HEAD | Unread APRS message count |
 | `Z` | BODY→HEAD | Single/dual-band display indicator (Z0=single-band, Z1=dual-band restored) |
 | `0x83` | HEAD→BODY | VFO button |
 | `0x84` | HEAD→BODY | MR (Memory) button |

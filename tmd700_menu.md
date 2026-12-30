@@ -72,7 +72,7 @@ in the left column (see "Changing a value").
 - 1-9-7 RESET opens as an ordinary value screen showing `NO`.
 - 2-8 TX MODE shows `CONFIRMING` while it looks for the VC-H1, then returns. 2-7 stays on the same screen without one.
 - Side keys in the text editor: CALL `0x85` = character set, VFO `0x83` = CHAR (pick a character), MR `0x84` = A/a,
-  MNU `0x82` leaves the menu without saving. The key for CLR is still unknown.
+  MNU `0x82` leaves the menu without saving. CLR is `0x8D` (Vol A press).
 
 ---
 
