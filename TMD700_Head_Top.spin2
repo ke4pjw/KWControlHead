@@ -1,0 +1,302 @@
+'' =================================================================================================
+''
+''   File....... TMD700_Head_Top.spin2
+''   Purpose.... Replacement-head screens running beside the real head: draws the live radio on
+''              the 480x320 display (when LCD_ON) and can send the picture to the PC (DUMP).
+''              Includes the monitor and remote control of TMD700_Remote_Top.  Same tap as
+''              TMD700_MITM_Top, plus text commands from the PC (tools/p2remote.ps1) that make
+''              the P2 send head frames to the deck: power, buttons, tuning, knobs.
+''   Author.... Terry (KE4PJW) / ke4pjw  --  built with Claude Code
+''   Target.... P2, spinc.exe  (needs -L <spin-tools>/library/spin2)  -- build WITHOUT -d:
+''              DEBUG keeps its clock value in P63, which is this program's command input.
+''
+''   Text goes out on P62 and commands come in on P63 (2 Mbaud, CR-terminated).
+''     ON | OFF          power             KEY hh      button $81..$9E
+''     UP | DN           tune one click    KNOB hh hh  control $C0..$C3, level
+''     DUMP              send the drawn screen as FB lines (row, 120 hex digits; blank rows
+''                       skipped), then "FB END <lines>"
+''     TAP xxx yyy       act as if the display were touched at x,y (decimal)
+''   Each command is answered with "CMD <text> -> ok / FAILED / rejected".
+''
+'' =================================================================================================
+
+
+con
+
+  _clkfreq = 200_000_000
+
+  PC_BAUD  = 2_000_000                                         ' programming port, P63 rx / P62 tx
+
+  GAP_MS   = 500                                               ' idle gap (ms) that inserts a divider
+  LINE_MAX = 640
+  CMD_MAX  = 16
+
+  LCD_ON   = FALSE                                             ' TRUE once the ILI9486 board is wired (pins: see driver)
+  INK      = lcd.BLACK                                         ' display colours: dark on amber, like the radio
+  PAPER    = $FD40
+  BLINK_MS = 400
+  HOLD_MS  = 930                                               ' long press adds $10 to the keycode
+  BAND_H   = 16                                                ' rows compared/sent at a time
+
+
+obj
+
+  mitm : "tmd700_mitm"
+  strs : "jm_strings"
+  scr  : "tmd700_screen"
+  lcd  : "ili9486_xpt2046"
+  term : "jm_fullduplexserial"                                ' buffered serial to the PC
+
+
+var
+
+  byte  linebuf[LINE_MAX]
+  byte  cmd[CMD_MAX + 1]
+  long  cmdlen
+  long  last_emit_ms
+  long  n_frames
+  long  n_idle
+  long  shown[scr.FB_BYTES / 4]                                ' what the LCD currently shows
+  long  powered
+
+
+pub main() | p, alive, dirty, blink, t_blink
+
+  mitm.start(mitm.MODE_PASS)
+  scr.start()
+  if LCD_ON
+    lcd.Start(scr.W, scr.H, lcd.LCD_LANDSCAPE, 8, 8, true)
+    lcd.setFGcolor(INK)
+    lcd.setBGcolor(PAPER)
+    lcd.clearScreen()
+
+  term.tstart(PC_BAUD)
+  term.fstr0(string("TM-D700 remote (monitor + injection) ready\r\n"))
+
+  dirty := true
+  t_blink := getms()
+  alive := getct()
+  repeat
+    check_cmd()
+    if p := mitm.next_frame()
+      dirty |= take_frame(p)
+      show_frame(p)
+    elseif (getct() - alive) >= (clkfreq * 5)
+      alive := getct()
+      term.fstr3(string("  -- alive: frames=%d  idle=%d  overflow=%d\r\n"), n_frames, n_idle, mitm.overflows())
+
+    if (getms() - t_blink) >= BLINK_MS
+      t_blink += BLINK_MS
+      blink := not blink
+      dirty := true
+    if dirty and not mitm.frame_avail()                        ' draw once a burst has been taken in
+      dirty := false
+      scr.draw(blink)
+      if LCD_ON
+        show_lcd()
+    if LCD_ON
+      check_touch()
+
+
+pri take_frame(^mitm.rxframe pf) : changed
+
+  '' Pass a deck frame to the screen renderer.
+
+  if (pf.dir == mitm.DIR_BODY) and not (pf.attr & (mitm.ATTR_KEEPALIVE | mitm.ATTR_CR))
+    scr.feed(@pf.payload, pf.len)
+    if pf.payload[0] == "0"
+      powered := pf.payload[1] == "1"
+    return true
+
+
+pri show_lcd() | y, i, lo, hi, p, q
+
+  '' Send only what changed: per band of rows, the span of longs that differ.
+
+  repeat y from 0 to scr.H - BAND_H step BAND_H
+    p := scr.buffer() + y * scr.ROW_BYTES
+    q := @shown + y * scr.ROW_BYTES
+    lo := 99
+    hi := -1
+    repeat i from 0 to BAND_H * scr.ROW_BYTES / 4 - 1
+      if long[p][i] <> long[q][i]
+        lo <#= i // (scr.ROW_BYTES / 4)
+        hi #>= i // (scr.ROW_BYTES / 4)
+    if hi >= 0
+      longmove(q, p, BAND_H * scr.ROW_BYTES / 4)
+      lcd.blitFB(@shown, scr.ROW_BYTES, lo * 32, y, (hi - lo + 1) * 32, BAND_H)
+
+
+pri check_touch() | x, y, k, t
+
+  '' One press = one key; holding past HOLD_MS sends the long-press code instead.
+
+  ifnot lcd.Touched()
+    return
+  x, y := lcd.Get_TS_XY()
+  k := scr.touch_key(x, y)
+  t := getms()
+  repeat while lcd.Touched() and ((getms() - t) < HOLD_MS)
+  if k and lcd.Touched() and (k <> scr.KEY_PWR)
+    k |= $10
+  press(k)
+  lcd.Wait_for_untouch()
+
+
+pri press(k) : ok
+
+  if k == scr.KEY_PWR
+    return mitm.power(not powered)
+  if k
+    return mitm.key(k)
+
+
+pri dump() | y, i, p, v, n
+
+  '' Send the drawn screen, one "FB rrr <120 hex>" line per non-blank row.
+
+  p := scr.buffer()
+  n := 0
+  repeat y from 0 to scr.H - 1
+    v := 0
+    repeat i from 0 to scr.ROW_BYTES / 4 - 1
+      v |= long[p][i]
+    if v
+      repeat i from 0 to scr.ROW_BYTES - 1
+        v := byte[p][i]
+        linebuf[i * 2] := hexd(v >> 4)
+        linebuf[i * 2 + 1] := hexd(v)
+      linebuf[scr.ROW_BYTES * 2] := 0
+      term.fstr2(string("FB %d %s\r\n"), y, @linebuf)
+      n++
+      waitus(1500)                                             ' the PC drops data at full speed
+    p += scr.ROW_BYTES
+  term.fstr1(string("FB END %d\r\n"), n)
+
+
+pri hexd(n) : c
+
+  n &= $F
+  return (n < 10) ? n + "0" : n + "A" - 10
+
+
+pri check_cmd() | c
+
+  '' Collect one command character; run the command on CR.
+
+  c := term.rxcheck()                                          ' -1 if nothing waiting
+
+  if c == 13
+    if cmdlen > CMD_MAX
+      term.fstr0(string("CMD too long -> rejected\r\n"))
+    elseif cmdlen
+      cmd[cmdlen] := 0
+      run_cmd()
+    cmdlen := 0
+  elseif (c >= " ") and (c <= "~")
+    if cmdlen < CMD_MAX
+      cmd[cmdlen] := c
+    cmdlen := (cmdlen + 1) <# (CMD_MAX + 1)
+
+
+pri run_cmd() | ok, a, b
+
+  '' Exact forms only: a dropped or damaged character must not become another command.
+
+  if strcomp(@cmd, string("ON"))
+    ok := mitm.power(true)
+  elseif strcomp(@cmd, string("OFF"))
+    ok := mitm.power(false)
+  elseif strcomp(@cmd, string("DUMP"))
+    dump()
+    ok := true
+  elseif strcomp(@cmd, string("UP"))
+    ok := mitm.tune(1)
+  elseif strcomp(@cmd, string("DN"))
+    ok := mitm.tune(-1)
+  elseif (cmdlen == 11) and prefix(string("TAP ")) and ((a := dec3(4)) >= 0) and ((b := dec3(8)) >= 0)
+    a := scr.touch_key(a, b)
+    term.fstr1(string("TAP key %d\r\n"), a)
+    ok := press(a)
+  elseif (cmdlen == 6) and prefix(string("KEY ")) and ((a := hex2(4)) >= 0)
+    ok := mitm.key(a)
+  elseif (cmdlen == 10) and prefix(string("KNOB ")) and (cmd[7] == " ") and ((a := hex2(5)) >= 0) and ((b := hex2(8)) >= 0)
+    ok := mitm.knob(a, b)
+  else
+    term.fstr1(string("CMD %s -> rejected\r\n"), @cmd)
+    return
+
+  if ok
+    term.fstr1(string("CMD %s -> ok\r\n"), @cmd)
+  else
+    term.fstr1(string("CMD %s -> FAILED\r\n"), @cmd)
+
+
+pri prefix(p_str) : yes | i
+
+  repeat i from 0 to strsize(p_str) - 1
+    if cmd[i] <> byte[p_str][i]
+      return false
+  return true
+
+
+pri dec3(idx) : v | i, c
+
+  '' Three decimal digits at cmd[idx], or -1.
+
+  repeat i from idx to idx + 2
+    c := cmd[i]
+    if (c < "0") or (c > "9")
+      return -1
+    v := v * 10 + c - "0"
+
+
+pri hex2(idx) : v | i, c
+
+  '' Two hex digits at cmd[idx], or -1.
+
+  repeat i from idx to idx + 1
+    c := cmd[i]
+    case c
+      "0".."9" : v := (v << 4) | (c - "0")
+      "A".."F" : v := (v << 4) | (c - "A" + 10)
+      other    : return -1
+
+
+pri show_frame(^mitm.rxframe pf) | i, c, gap, BYTE tmp[16]
+
+  '' Print one complete frame as "[ms] HEAD/BODY: ..." as one line.
+
+  if pf.attr & (mitm.ATTR_KEEPALIVE | mitm.ATTR_CR)
+    n_idle++
+    return
+
+  n_frames++
+
+  gap := pf.ms - last_emit_ms
+  if (last_emit_ms <> 0) and (gap >= GAP_MS)
+    term.fstr0(string("\r\n"))
+  last_emit_ms := pf.ms
+
+  byte[@linebuf] := 0
+  strs.append_char(@linebuf, "[")
+  strs.rjdec(pf.ms, 8, " ", @tmp)
+  strs.append_str(@linebuf, @tmp)
+  strs.append_str(@linebuf, string("] "))
+
+  if pf.dir == mitm.DIR_BODY
+    strs.append_str(@linebuf, string("BODY: "))
+  else
+    strs.append_str(@linebuf, string("HEAD: "))
+
+  repeat i from 0 to pf.len - 1
+    c := pf.payload[i]
+    if (c >= $20) and (c <= $7E)
+      strs.append_char(@linebuf, c)
+    else
+      strs.append_str(@linebuf, string("[0x"))
+      strs.fxhex(c, 2, @tmp)
+      strs.append_str(@linebuf, @tmp)
+      strs.append_char(@linebuf, "]")
+
+  term.fstr1(string("%s\r\n"), @linebuf)

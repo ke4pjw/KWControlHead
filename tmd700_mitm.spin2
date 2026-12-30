@@ -33,7 +33,7 @@ con { public interface }
 
   '' one ring entry = one complete frame.  Packed (no padding), declaration order:
   ''   offset 0: dir   1: len   2-3: attr   4-7: ms   8..: payload
-  MAXPAY = 64                                                  ' max payload bytes/frame (power of 2, mult of 4)
+  MAXPAY = 128                                                 ' max payload bytes/frame (power of 2, mult of 4)
   STRUCT rxframe(BYTE dir, BYTE len, WORD attr, LONG ms, BYTE payload[MAXPAY])
 
   DIR_HEAD = 0                                                 ' frame originated at control head
@@ -50,7 +50,7 @@ con { internal }
 
   RING_N      = 128                                            ' frame ring depth (power of 2)
   RING_MASK   = RING_N - 1
-  FRAME_BYTES = 8 + MAXPAY                                     ' = sizeof(rxframe) = 72; PASM stride
+  FRAME_BYTES = 8 + MAXPAY                                     ' = sizeof(rxframe) = 136; PASM stride
 
   PIN_HEAD_OUT = 0
   PIN_BODY_IN  = 1
@@ -398,7 +398,7 @@ frameByte
 
 .fb_single    mov       cMs, msnow
               mov       stgadr, curdir
-              shl       stgadr, #6                             ' curdir * MAXPAY (64)
+              shl       stgadr, #7                             ' curdir * MAXPAY (128)
               add       stgadr, stagebase
               wrbyte    rxb, stgadr                            ' payload[0] = rxb
               mov       cLen, #1
@@ -412,7 +412,7 @@ frameByte
               mov       cAttr, curattr
               mov       cMs, curms
               mov       stgadr, curdir
-              shl       stgadr, #6
+              shl       stgadr, #7
               add       stgadr, stagebase
               mov       cDir, curdir
               mov       cSrc, stgadr
@@ -424,7 +424,7 @@ frameByte
               mov       curms, msnow                           ' frame start: stamp + clear attr
               mov       curattr, #0
 .fb_append    mov       stgadr, curdir
-              shl       stgadr, #6
+              shl       stgadr, #7
               add       stgadr, stagebase
               add       stgadr, curlen                         ' &stage[curdir][curlen]
               wrbyte    rxb, stgadr
@@ -438,7 +438,7 @@ frameByte
               or        cAttr, #ATTR_TRUNC
               mov       cMs, curms
               mov       stgadr, curdir
-              shl       stgadr, #6
+              shl       stgadr, #7
               add       stgadr, stagebase
               mov       cDir, curdir
               mov       cSrc, stgadr
@@ -456,13 +456,13 @@ frameByte
 
 '' commit -- write one rxframe {cDir,cLen,cAttr,cMs, payload<-cSrc} into ring[wrx],
 '' then advance and publish wrx.  Offsets follow the packed struct (dir@0 len@1
-'' attr@2 ms@4 payload@8, sizeof = FRAME_BYTES = 72).
+'' attr@2 ms@4 payload@8, sizeof = FRAME_BYTES = 136).
 commit        mov       hubp, wrx
               and       hubp, maskv                            ' entry index 0..RING_MASK
               mov       t0, hubp
-              shl       t0, #6                                 ' idx * 64
+              shl       t0, #7                                 ' idx * 128
               shl       hubp, #3                               ' idx * 8
-              add       hubp, t0                               ' idx * 72
+              add       hubp, t0                               ' idx * 136
               add       hubp, ringbase                         ' &ring[wrx]
 
               wrbyte    cDir, hubp                             ' +0  dir

@@ -26,7 +26,7 @@ only on U.S./Canada units.
 Observed 2026-12-30 by walking every item on the real radio (photos in `menu_screens/`).
 The **Screen text** column below is the exact on-screen wording; "Item" is the manual's name.
 "—" = not shown on this radio in its current setup (1-2-4/5 need the VS-3 option, 1-3-6 is
-D700E-only, 1-4-3/4 did not appear while Band A was in VFO mode).
+D700E-only). 1-4-3 and 1-4-4 appear only in memory-recall mode.
 
 The menu fills the whole LCD: three lines of large text plus the soft-key row.
 
@@ -58,7 +58,7 @@ The menu fills the whole LCD: three lines of large text plus the soft-key row.
 | CTRL | `0x8C` | OK (deeper / open / **save**) | OK (save) |
 
 The text editor also shows CLR at the far right, beyond the six keys, plus character-set labels
-in the left column; the keys for those are not identified yet.
+in the left column (see "Changing a value").
 
 **Changing a value** (`menu_screens/edit_screens.jpg`)
 - Level / list / icon (focus 3): same screen, but the value blinks and the menu number is steady.
@@ -68,7 +68,11 @@ in the left column; the keys for those are not identified yet.
   type; `0x14` is an unused position, drawn as a low dash.
 - 1-1-5 KEY FUNC (focus 5): a small-type table of the soft-key labels for the normal, [F] and
   [F](1s) sets. No `c` value was logged for it, so the head probably draws it itself.
-- Not looked at: 1-9-7 RESET, 2-7, 2-8, and the 3-4 position editor.
+- 3-4 MY POSITION: name moves to line 1; position name, latitude, longitude and grid square in small type.
+- 1-9-7 RESET opens as an ordinary value screen showing `NO`.
+- 2-8 TX MODE shows `CONFIRMING` while it looks for the VC-H1, then returns. 2-7 stays on the same screen without one.
+- Side keys in the text editor: CALL `0x85` = character set, VFO `0x83` = CHAR (pick a character), MR `0x84` = A/a,
+  MNU `0x82` leaves the menu without saving. The key for CLR is still unknown.
 
 ---
 
@@ -107,8 +111,8 @@ in the left column; the keys for those are not identified yet.
 |-----|------|-------------|-----------|---------|
 | 1-4-1 | Auto PM Channel Store | `AUTO PM STORE` | ON / OFF | ON |
 | 1-4-2 | Channel Display | `CHANNEL DISPLAY` | ON / OFF | OFF |
-| 1-4-3 | Memory Channel Lockout | — | ON / OFF | OFF |
-| 1-4-4 | Memory channel name | — | text | — |
+| 1-4-3 | Memory Channel Lockout | `LOCKOUT` | ON / OFF | OFF |
+| 1-4-4 | Memory channel name | `MEMORY NAME` | text | — |
 
 ### 1-5 DTMF
 | No. | Item | Screen text | Selections | Default |

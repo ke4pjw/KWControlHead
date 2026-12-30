@@ -1,0 +1,864 @@
+'' =================================================================================================
+''
+''   File....... tmd700_screen.spin2
+''   Purpose.... Draws the TM-D700 control-head screens for a 480x320 display.  Feed it the deck's
+''              frames; it keeps the latest value of every tag and draws the matching screen into a
+''              1-bit frame buffer.  No I/O and no display driver: the caller sends the buffer on.
+''   Author.... Terry (KE4PJW) / ke4pjw  --  built with Claude Code
+''   Target.... P2, spinc.exe   (no library deps)
+''
+''   USAGE:
+''     scr.start()
+''     scr.feed(p_payload, len)             ' every BODY->HEAD frame (tag first)
+''     scr.draw(blink)                      ' blink = TRUE hides blinking parts
+''     p := scr.buffer()                    ' 60 bytes/row, MSB = leftmost, 1 = dark
+''     k := scr.touch_key(x, y)             ' head keycode under a touch, 0 = none
+''
+''   Screens: off, main (+[F] labels), power-on/packet notices, APRS popup, packet detail and
+''   list, menu (browse, value, short/long text, position, key-function table).
+''   Layouts follow photos of the real head; see tmd700_menu.md and tmd700_tag_reference.md.
+''
+''   The 6x8 font is Cluso99's 5x7 font from ili9486_xpt2046.spin2 (MIT, see that file).
+''
+'' =================================================================================================
+
+
+con { public }
+
+  W         = 480
+  H         = 320
+  ROW_BYTES = W / 8
+  FB_BYTES  = ROW_BYTES * H
+
+  KEY_PWR   = $80                                              ' touch_key() result for the PWR box
+
+
+con { internal }
+
+  TAG_LO  = "!"                                                ' tags stored: $21..$7E
+  TAG_HI  = "~"
+  SLOT    = 128                                                ' bytes per tag, zero-terminated
+
+  NDET    = 14                                                 ' packet detail fields `0..`9 `A..`D
+  DLEN    = 48
+  NLIST   = 5                                                  ' packet list rows
+  LLEN    = 32
+
+  G_RIGHT = $06                                                ' glyph codes used by the deck
+  G_LEFT  = $0F
+  G_DASH  = $14
+  G_UP    = $18                                                ' our own
+  G_DOWN  = $19
+  G_ARR_R = $1A
+  G_ARR_L = $1B
+  G_DEG   = $DF
+
+  SIDE_W  = 58                                                 ' side key boxes
+  SIDE_H  = 56
+  SIDE_Y  = 28
+  SIDE_DY = 64
+  SOFT_Y  = 274                                                ' bottom key boxes, 80 px apart
+  SOFT_H  = 44
+  EDIT_Y  = 222                                                ' text editor keys
+  EDIT_H  = 44
+  LONG_Y  = 72                                                 ' long text: first line, line pitch
+  LONG_DY = 37
+
+  BAND_AX = 62                                                 ' band areas, 180 px each
+  BAND_BX = 242
+
+  MX      = 12                                                 ' menu text grid: 19 columns x 24 px
+  MY1     = 20
+  MY2     = 88
+  MY3     = 158
+
+
+var
+
+  long  fb[FB_BYTES / 4]
+  byte  st[(TAG_HI - TAG_LO + 1) * SLOT]
+  byte  det[NDET * DLEN]
+  byte  lst[NLIST * LLEN]
+  byte  lst_hl
+  byte  sides                                                  ' side keys / bands currently touchable
+  byte  editing                                                ' text editor keys touchable
+  long  p_soft                                                 ' current bottom labels (6 x 6 chars)
+  byte  num[8]
+
+
+pub start()
+
+  longfill(@fb, 0, FB_BYTES / 4)
+  bytefill(@st, 0, (TAG_HI - TAG_LO + 1) * SLOT)
+  bytefill(@det, 0, NDET * DLEN)
+  bytefill(@lst, 0, NLIST * LLEN)
+  p_soft := @k_none
+  sides := false
+
+
+pub buffer() : p
+
+  return @fb
+
+
+pub feed(p, len) | t, i
+
+  '' Store one deck frame: p -> tag + payload.
+
+  if len < 1
+    return
+  t := byte[p]
+  if (t < TAG_LO) or (t > TAG_HI)
+    return
+
+  if t == "`" and len >= 2                                     ' packet detail field
+    i := lookdownz(byte[p][1] : "0".."9", "A".."D")
+    if (i > 0) or (byte[p][1] == "0")
+      store(@det + i * DLEN, p + 2, len - 2, DLEN)
+    return
+
+  if t == "o" and len >= 2                                     ' packet list row, or highlight only
+    lst_hl := byte[p][1] - "0"
+    i := byte[p][2] - "1"
+    if (len > 3) and (i >= 0) and (i < NLIST)
+      store(@lst + i * LLEN, p + 3, len - 3, LLEN)
+    return
+
+  store(tag(t), p + 1, len - 1, SLOT)
+
+  if t == "b"                                                  ' new menu position: old value is void
+    byte[tag("c")] := 0
+    byte[tag("p")] := 0
+    byte[tag("z")] := 0
+
+
+pri store(dst, src, n, size) | i, c
+
+  '' Copy as a zero-terminated string; the deck pads with 0x00, which displays as a space.
+
+  n <#= size - 1
+  repeat i from 0 to n - 1
+    c := byte[src][i]
+    byte[dst][i] := c ? c : " "
+  byte[dst][n] := 0
+
+
+pri tag(t) : p
+
+  return @st + (t - TAG_LO) * SLOT
+
+
+pub draw(blink) | s
+
+  '' Draw the current screen into the buffer.
+
+  longfill(@fb, 0, FB_BYTES / 4)
+  p_soft := @k_none
+  sides := false
+  editing := false
+
+  if byte[tag("0")] <> "1"                                     ' radio off: only the power key
+    sides := true
+    side_key(1, 0, @s_pwr)
+    return
+
+  s := byte[tag("2")]
+  case s
+    "2"   : draw_menu(blink)
+    "N"   : draw_status()
+            draw_detail()
+    "3"   : draw_status()
+            draw_list()
+    other : draw_status()
+            draw_main(blink)
+
+  draw_soft()
+
+
+' ---- screens ----
+
+pri draw_status() | p
+
+  '' Top line: TNC state, bulletin count, packet rate.
+
+  p := tag("6")
+  case byte[p][2]
+    "1" : text(84, 4, string("TNC APRS"), 8, 2, 2)
+    "2" : text(84, 4, string("SKYTRP"), 6, 2, 2)
+    other : return
+  p := tag("m")
+  if byte[p][0] and ((byte[p][0] <> "0") or (byte[p][1] <> "0"))
+    glyph(196, 4, "b", 2, 2)
+    text(208, 4, p, 2, 2, 2)
+  text(336, 4, byte[tag("[")] == "4" ? string("9600") : string("1200"), 4, 2, 2)
+
+
+pri draw_main(blink) | e, m, popup
+
+  m := byte[tag("4")]
+  popup := (m == "C") and (byte[tag("T")] == "1")
+  e := byte[tag("=")] & 7                                      ' bit0 PTT on B, bit1 CTRL on B, bit2 single
+
+  if popup
+    text(BAND_AX, 40, tag("T") + 2, 11, 2, 3)                  ' 4 lines of 11 columns
+    text(BAND_AX, 76, tag("T") + 13, 11, 2, 3)
+    text(BAND_AX, 112, tag("T") + 24, 11, 2, 3)
+    text(BAND_AX, 148, tag("T") + 35, 11, 2, 3)
+    p_soft := @k_popup
+  else
+    sides := true
+    if m == "1"
+      p_soft := @k_func
+      side_key(0, 0, @s_cin)
+      side_key(0, 1, @s_mtov)
+      side_key(0, 2, @s_min)
+      side_key(1, 1, @s_pin)
+      side_key(1, 2, @s_abc)
+    else
+      p_soft := @k_main
+      side_key(0, 0, @s_call)
+      side_key(0, 1, @s_vfo)
+      side_key(0, 2, @s_mr)
+      side_key(1, 1, @s_pm)
+      side_key(1, 2, @s_mnu)
+    side_key(1, 0, @s_pwr)
+
+    if byte[tag("V")] == "1"                                   ' notice (OPENING TNC, packet heard)
+      text(BAND_AX, 112, tag("V") + 2, 11, 2, 3)
+      text(BAND_AX, 148, tag("V") + 13, 11, 2, 3)
+    elseif ((e & 4) == 0) or ((e & 1) == 0)
+      draw_band(BAND_AX, 0, e, blink)
+
+  if ((e & 4) == 0) or (e & 1)
+    draw_band(BAND_BX, 1, e, blink)
+
+
+pri draw_band(x, b, e, blink) | p, i, c, gx, n
+
+  '' One band.  b = 0 for A, 1 for B; the tag letters come in A/B pairs.
+
+  if (e & 1) == b
+    boxed(x, 30, string("PTT"), 3)
+  elseif ((e >> 1) & 1) == b
+    boxed(x, 30, string("CTRL"), 4)
+
+  c := byte[tag(b ? "C" : "B")]
+  glyph(x + 156, 30, lookup(c - "0" + 1 : "H", "M", "L"), 2, 2)
+
+  c := byte[tag(b ? "A" : "@")]                                ' tone, shift, reverse
+  case c
+    "1" : text(x, 56, string("T"), 1, 2, 2)
+    "2" : text(x, 56, string("CT"), 2, 2, 2)
+    "3" : text(x, 56, string("DCS"), 3, 2, 2)
+  c := byte[tag(b ? "E" : "D")]
+  case c
+    "1" : glyph(x + 48, 56, "+", 2, 2)
+    "2" : glyph(x + 48, 56, "-", 2, 2)
+  c := byte[tag(b ? "G" : "F")]
+  case c
+    "1" : glyph(x + 72, 56, "R", 2, 2)
+    "2" : text(x + 72, 56, string("ASC"), 3, 2, 2)
+  if b == 0 and byte[tag("6")][2] == "1"
+    boxed(x + 156, 56, string("D"), 1)                         ' data band
+
+  p := tag(b ? "Q" : "P")                                      ' memory channel (after [F]: marker, blinking) and name
+  if byte[p][0] == "<"
+    glyph(x + 36, 84, G_RIGHT, 2, 3)
+  ifnot (byte[p][0] == "<") and blink
+    text(x, 84, p + 1, 3, 2, 3)
+  text(x + 48, 84, tag(b ? "S" : "R") + 1, 9, 2, 3)
+
+  p := tag(b ? "O" : "N")                                      ' flag, 7 large characters, 2 small
+  gx := x
+  repeat i from 1 to strsize(p) - 1
+    c := byte[p][i]
+    if i > 9
+      quit
+    if i > 7
+      glyph(gx, 122, c, 2, 3)
+      gx += 12
+    elseif c == $12                                            ' small leading "12"
+      text(gx, 122, string("12"), 2, 2, 3)
+      gx += 24
+    elseif (c == ".") or (c == $15)                            ' 0x15 = AM: shown as "_"
+      glyph(gx - 6, 122, (c == ".") ? "." : "_", 4, 8)
+      gx += 12
+    else
+      glyph(gx, 122, c, 4, 8)
+      gx += 24
+
+  c := byte[tag(b ? "K" : "J")]                                ' receive / transmit
+  if c == "1"
+    text(x, 206, string("BUSY"), 4, 2, 2)
+  elseif c == "2"
+    text(x, 206, string("ON AIR"), 6, 2, 2)
+  if c == "1" or c == "2"
+    n := byte[tag(b ? "M" : "L")] - "0"
+    repeat i from 0 to 6
+      if i < n
+        fill(x + i * 24, 230, 20, 14)
+      else
+        fill(x + i * 24, 242, 20, 2)
+
+  if byte[tag("5")] == "2"
+    text(x + 84, 206, string("MUTE"), 4, 2, 2)
+  if b == 0 and lookdown(byte[tag("4")] : "9", "E")
+    text(x + 108, 56, string("LOCK"), 4, 2, 2)
+
+
+pri draw_menu(blink) | b, c, group, focus, x
+
+  b := tag("b")                                                ' "0" group category item focus sub cursor
+  c := tag("c")
+  group := byte[b][1]
+  focus := byte[b][4] - "0"
+  p_soft := @k_menu
+
+  menu_number(group, byte[b][2], byte[b][3], blink ? focus : -1)
+
+  if focus == 5                                                ' multi-function key table
+    heading(MY1, menu_name(group, byte[b][2], byte[b][3]), true)
+    x := 0
+    repeat 3
+      text(20, 100 + x * 36, @k_table + x * 38, 37, 2, 3)
+      x++
+    return
+
+  if byte[tag("p")]                                            ' position
+    heading(MY1, menu_name(group, byte[b][2], byte[b][3]), true)
+    draw_position(tag("p"))
+    return
+
+  if focus >= 4 and (strsize(c) > 40 or byte[tag("z")])        ' long text
+    heading(MY1, menu_name(group, byte[b][2], byte[b][3]), true)
+    draw_long(strsize(c) > 40 ? c : tag("z"), blink)
+    editor_keys()
+    return
+
+  case focus                                                   ' line 1 = parent, line 2 = highlighted
+    0 : heading(MY1, menu_name(group, "0", "0"), true)
+    1 : heading(MY1, menu_name(group, "0", "0"), false)
+        heading(MY2, menu_name(group, byte[b][2], "0"), true)
+    other :
+        heading(MY1, menu_name(group, (group == "1") ? byte[b][2] : "0", "0"), false)
+        heading(MY2, menu_name(group, byte[b][2], byte[b][3]), true)
+
+  if focus < 2
+    glyph(MX + 18 * 24, MY3, G_RIGHT, 4, 6)                    ' OK goes deeper
+    return
+
+  if focus == 4
+    editor_keys()
+  if byte[tag("z")]                                            ' status text, first 18 columns
+    text(MX + 24, MY3, tag("z") + 12, 18, 4, 6)
+  elseif strsize(c) >= 3
+    if (focus == 3) and blink
+      return
+    if byte[c] == "3"                                          ' station icon: picture not decoded yet
+      x := text(MX + 24 * 11, MY3, string("ICON "), 5, 4, 6)
+      text(x, MY3, c + 1, 3, 4, 6)
+    else
+      text(MX + 24, MY3, c + 3, 18, 4, 6)
+      if focus == 4
+        cursor(MX + dec2(c + 1) * 24, MY3 + 48, 24, blink)
+
+
+pri editor_keys() | i
+
+  '' Text editor: its own bottom keys, plus character set / pick / case (the head's side keys).
+
+  p_soft := @k_text
+  editing := true
+  repeat i from 0 to 2
+    fill(i * 80 + 2, EDIT_Y, 76, EDIT_H)
+  text(22, EDIT_Y + 14, string("ABC"), 3, 2, 2)
+  text(96, EDIT_Y + 14, string("CHAR"), 4, 2, 2)
+  text(182, EDIT_Y + 14, string("A/a"), 3, 2, 2)
+
+
+pri heading(y, p_str, marker)
+
+  if marker
+    glyph(MX, y, G_RIGHT, 4, 6)
+  text(MX + 24, y, p_str, 18, 4, 6)
+
+
+pri menu_number(g, c, i, hide) | n, x
+
+  '' "1-2-3" or "3-B", right-aligned; hide = level (0..2) whose digit is blanked.
+
+  n := @num
+  byte[n++] := (hide == 0) ? " " : g
+  byte[n++] := "-"
+  if g == "1"
+    byte[n++] := (hide == 1) ? " " : c
+    byte[n++] := "-"
+  byte[n++] := (hide == 2) ? " " : i
+  byte[n] := 0
+  x := MX + (19 - strsize(@num)) * 24
+  text(x, MY1, @num, 5, 4, 6)
+
+
+pri menu_name(g, c, i) : p
+
+  '' Look up "gci" in the name table; empty string if unknown.
+
+  p := @names
+  repeat while byte[p]
+    if (byte[p][0] == g) and (byte[p][1] == c) and (byte[p][2] == i)
+      return p + 3
+    p += 3
+    p += strsize(p) + 1
+
+
+pri draw_long(p, blink) | i, y, n
+
+  '' Text editor for long fields: 27-column lines, column 0 = marker, columns 25-26 unused.
+
+  n := strsize(p)
+  y := LONG_Y
+  i := (p == tag("c")) ? 3 : 6                                ' skip the header characters
+  repeat while (i < n) and (y < EDIT_Y - 32)
+    text(12, y, p + i, 25 <# (n - i), 3, 4)
+    y += LONG_DY
+    i += 27
+  i := dec2(p + 1) - 1                                         ' cursor column, first line first
+  cursor(12 + (i // 27) * 18, LONG_Y + (i / 27) * LONG_DY + 32, 18, blink)
+
+
+pri draw_position(p)
+
+  '' p = 7 header characters, " * 1:", name, latitude, longitude, grid square.
+
+  if strsize(p) < 51
+    return
+  text(24, 92, p + 6, 16, 3, 4)
+  text(24, 136, p + 22, 12, 3, 4)
+  text(24, 180, p + 37, 12, 3, 4)
+  text(312, 180, string("GS:"), 3, 3, 4)
+  text(366, 180, p + 51, 6, 3, 4)
+
+
+pri draw_detail() | x
+
+  p_soft := @k_detail
+  glyph(4, 32, G_RIGHT, 2, 3)
+  x := text(16, 32, field(0), 2, 3, 3)
+  glyph(x, 32, ":", 3, 3)
+  text(x + 18, 32, field(1), 9, 3, 3)
+  text(252, 32, field(2), 5, 3, 3)
+  text(356, 32, field(11), 9, 2, 3)
+  text(16, 76, field(7), 11, 3, 4)
+  text(16, 118, field(8), 11, 3, 4)
+  text(252, 80, field(5), 6, 3, 3)
+  text(252, 122, field(4), 6, 3, 3)
+  text(384, 122, field(10), 3, 3, 3)                           ' bearing
+  glyph(438, 122, G_DEG, 3, 3)
+  text(16, 166, field(12), 30, 2, 3)                           ' PHG or course/speed
+  text(16, 202, field(9), 30, 2, 3)                            ' comment
+
+
+pri field(i) : p
+
+  return @det + i * DLEN
+
+
+pri draw_list() | i, y, p
+
+  p_soft := @k_list
+  repeat i from 0 to NLIST - 1
+    p := @lst + i * LLEN
+    y := 32 + i * 44
+    if strsize(p) < 19
+      next
+    if i + 1 == lst_hl
+      glyph(4, y, G_RIGHT, 2, 3)
+    text(18, y, p, 12, 3, 4)                                   ' index:callsign
+    text(252, y, p + 13, 5, 3, 4)                              ' time
+    text(356, y, p + 19, 8, 2, 4)                              ' type
+
+
+pri draw_soft() | i, p, n
+
+  '' Bottom keys: six labels of 6 characters, centred in their boxes.  Blank label = no box.
+
+  repeat i from 0 to 5
+    p := p_soft + i * 6
+    n := label_len(p)
+    if n
+      frame(i * 80 + 2, SOFT_Y, 76, SOFT_H)
+      text(i * 80 + 40 - n * 6, SOFT_Y + 14, p, n, 2, 2)
+
+
+pri label_len(p) : n | i
+
+  repeat i from 0 to 5
+    if byte[p][i] <> " "
+      n := i + 1
+
+
+pri side_key(right, row, p_str) | x, n
+
+  x := right ? W - SIDE_W : 0
+  n := strsize(p_str)
+  fill(x, SIDE_Y + row * SIDE_DY, SIDE_W, SIDE_H)
+  text(x + SIDE_W / 2 - n * 6, SIDE_Y + row * SIDE_DY + SIDE_H / 2 - 8, p_str, n, 2, 2)
+
+
+pub touch_key(x, y) : k | row
+
+  '' Head keycode for a touch at x,y on the screen last drawn, 0 = nothing there.
+
+  if (x < 0) or (x >= W) or (y < 0) or (y >= H)
+    return 0
+  if y >= SOFT_Y
+    k := x / 80
+    return label_len(p_soft + k * 6) ? $87 + k : 0
+  if editing and (y >= EDIT_Y) and (x < 240)
+    return lookupz(x / 80 : $85, $83, $84)
+  ifnot sides
+    return 0
+
+  row := (y - SIDE_Y) / SIDE_DY
+  if (y >= SIDE_Y) and (row < 3) and ((y - SIDE_Y) // SIDE_DY < SIDE_H)
+    if x >= W - SIDE_W
+      k := lookupz(row : KEY_PWR, $81, $82)                    ' PWR, PM, MNU
+    elseif x < SIDE_W
+      k := lookupz(row : $85, $83, $84)                        ' CALL, VFO, MR
+  if byte[tag("0")] <> "1"
+    return (k == KEY_PWR) ? k : 0
+  if (k == 0) and (y >= SIDE_Y) and (x >= BAND_AX) and (x < W - SIDE_W)
+    k := (x < BAND_BX) ? $8D : $8E                             ' tap a band to select it
+
+
+' ---- drawing primitives (text is XORed, so it shows inverted on a filled box) ----
+
+pri boxed(x, y, p_str, n)
+
+  fill(x, y - 2, n * 12 + 4, 19)
+  text(x + 2, y, p_str, n, 2, 2)
+
+
+pri cursor(x, y, wid, blink)
+
+  ifnot blink
+    fill(x, y, wid - 4, 3)
+
+
+pri text(x, y, p, n, sx, sy) : x2
+
+  '' Up to n characters of a zero-terminated string; returns the next x.
+
+  repeat while n-- and byte[p]
+    glyph(x, y, byte[p++], sx, sy)
+    x += 6 * sx
+  return x
+
+
+pri glyph(x, y, c, sx, sy) | p, r, bits, i, a, v
+
+  '' One 6x8 character, each pixel sx * sy (sx <= 4).
+
+  case c
+    " "       : return
+    "!".."~"  : p := @font + (c - " ") * 8
+    G_RIGHT   : p := @g_tri_r
+    G_LEFT    : p := @g_tri_l
+    G_DASH    : p := @g_low
+    G_UP      : p := @g_up_
+    G_DOWN    : p := @g_dn_
+    G_ARR_R   : p := @g_ar_r
+    G_ARR_L   : p := @g_ar_l
+    G_DEG     : p := @g_deg_
+    other     : return
+  if (x < 0) or (x + 6 * sx > W) or (y < 0) or (y + 8 * sy > H)
+    return
+
+  a := @fb + y * ROW_BYTES + (x >> 3)
+  repeat r from 0 to 7
+    bits := byte[p][r]
+    if bits == 0
+      a += sy * ROW_BYTES
+      next
+    v := 0
+    repeat i from 5 to 0
+      v := (v << sx) | (((bits >> i) & 1) ? (1 << sx) - 1 : 0)
+    v := (v << (32 - 6 * sx)) >> (x & 7)
+    repeat sy
+      byte[a][0] ^= v >> 24
+      byte[a][1] ^= v >> 16
+      byte[a][2] ^= v >> 8
+      if v & $FF
+        byte[a][3] ^= v
+      a += ROW_BYTES
+
+
+pri fill(x, y, wid, hgt) | a, m0, m1, n
+
+  a := @fb + y * ROW_BYTES + (x >> 3)
+  n := ((x + wid - 1) >> 3) - (x >> 3)
+  m0 := $FF >> (x & 7)
+  m1 := ($FF00 >> (((x + wid - 1) & 7) + 1)) & $FF
+  repeat hgt
+    if n == 0
+      byte[a] |= m0 & m1
+    else
+      byte[a] |= m0
+      bytefill(a + 1, $FF, n - 1)
+      byte[a][n] |= m1
+    a += ROW_BYTES
+
+
+pri frame(x, y, wid, hgt)
+
+  fill(x, y, wid, 2)
+  fill(x, y + hgt - 2, wid, 2)
+  fill(x, y, 2, hgt)
+  fill(x + wid - 2, y, 2, hgt)
+
+
+pri dec2(p) : n
+
+  '' Two decimal digits.
+
+  return (byte[p][0] - "0") * 10 + byte[p][1] - "0"
+
+
+dat { labels }
+
+k_none    byte  "                                    "
+k_main    byte  "F     TONE  REV   LOW   MUTE  CTRL  "
+k_func    byte  "F OFF T.SEL SHIFT STEP  VISUALDIM   "
+k_popup   byte  "ESC                           DETAIL"
+k_menu    byte  "ESC   BACK  ", G_UP, "     ", G_DOWN, "           OK    "
+k_text    byte  "BACK  DEL   ", G_ARR_L, "     ", G_ARR_R, "     INS   OK    "
+k_detail  byte  "BACK  DEL   ", G_UP, "     ", G_DOWN, "     MSG   DATE  "
+k_list    byte  "ESC   DEL   ", G_UP, "     ", G_DOWN, "     MSG   OK    "
+
+k_table   byte  "       TONE  REV   LOW   MUTE  CTRL  ", 0          ' 1-1-5: 38 bytes per row
+          byte  "[F]    T.SEL SHIFT STEP  VISUALDIM   ", 0
+          byte  "[F](1s)LIST  P.MON BCON  MSG   POS   ", 0
+
+s_pwr     byte  "PWR", 0
+s_call    byte  "CALL", 0
+s_vfo     byte  "VFO", 0
+s_mr      byte  "MR", 0
+s_pm      byte  "PM", 0
+s_mnu     byte  "MNU", 0
+s_cin     byte  "C.IN", 0
+s_mtov    byte  "M", G_RIGHT, "V", 0
+s_min     byte  "M.IN", 0
+s_pin     byte  "P.IN", 0
+s_abc     byte  "ABC", 0
+
+dat { menu names exactly as the head shows them; key = group, category, item }
+
+names
+          byte  "100", "RADIO", 0
+          byte  "110", "DISPLAY", 0
+          byte  "111", "POWER-ON MSG", 0
+          byte  "112", "CONTRAST", 0
+          byte  "113", "REVERSE MODE", 0
+          byte  "114", "AUTO DIMMER", 0
+          byte  "115", "KEY FUNC", 0
+          byte  "120", "AUDIO", 0
+          byte  "121", "BEEP VOLUME", 0
+          byte  "122", "KEY BEEP", 0
+          byte  "123", "SPEAKER", 0
+          byte  "130", "TX/RX", 0
+          byte  "131", "PROGRAMMABLE VFO", 0
+          byte  "132", "S-METER SQUELCH", 0
+          byte  "133", "SQUELCH HANG TIME", 0
+          byte  "134", "FM/AM MODE", 0
+          byte  "135", "VHF AIP", 0
+          byte  "140", "MEMORY", 0
+          byte  "141", "AUTO PM STORE", 0
+          byte  "142", "CHANNEL DISPLAY", 0
+          byte  "143", "LOCKOUT", 0
+          byte  "144", "MEMORY NAME", 0
+          byte  "150", "DTMF", 0
+          byte  "151", "STORE", 0
+          byte  "152", "TX SPEED", 0
+          byte  "153", "PAUSE", 0
+          byte  "160", "TNC", 0
+          byte  "161", "DATA BAND", 0
+          byte  "162", "DCD SENSE", 0
+          byte  "163", "TIME", 0
+          byte  "164", "DATE", 0
+          byte  "165", "TIME ZONE", 0
+          byte  "170", "REPEATER", 0
+          byte  "171", "OFFSET FREQUENCY", 0
+          byte  "172", "AUTO OFFSET", 0
+          byte  "173", "1750 KEY", 0
+          byte  "174", "TX HOLD", 0
+          byte  "175", "REPEATER HOLD", 0
+          byte  "176", "REPEATER", 0
+          byte  "180", "MIC", 0
+          byte  "181", "PF1(PF)", 0
+          byte  "182", "PF2(MR)", 0
+          byte  "183", "PF3(VFO)", 0
+          byte  "184", "PF4(CALL)", 0
+          byte  "185", "MIC CONTROL", 0
+          byte  "186", "DTMF MONITOR", 0
+          byte  "190", "AUX", 0
+          byte  "191", "SCAN RESUME", 0
+          byte  "192", "VISUAL SCAN", 0
+          byte  "193", "APO", 0
+          byte  "194", "TOT", 0
+          byte  "195", "COM PORT", 0
+          byte  "196", "DATA SPEED", 0
+          byte  "197", "RESET", 0
+          byte  "1A0", "REMOTE CON", 0
+          byte  "1A1", "CODE", 0
+          byte  "1A2", "ANSWER BACK", 0
+          byte  "1A3", "CONTROL", 0
+          byte  "200", "SSTV", 0
+          byte  "201", "MY CALLSIGN", 0
+          byte  "202", "CALLSIGN COLOR", 0
+          byte  "203", "MESSAGE", 0
+          byte  "204", "MESSAGE COLOR", 0
+          byte  "205", "RSV", 0
+          byte  "206", "RSV COLOR", 0
+          byte  "207", "SUPERIMPOSE", 0
+          byte  "208", "TX MODE", 0
+          byte  "209", "VC SHUTTER", 0
+          byte  "300", "APRS", 0
+          byte  "301", "MY CALLSIGN", 0
+          byte  "302", "GPS UNIT", 0
+          byte  "303", "WAYPOINT", 0
+          byte  "304", "MY POSITION", 0
+          byte  "305", "POS AMBIGUITY", 0
+          byte  "306", "POSITION COMMENT", 0
+          byte  "307", "POSITION LIMIT", 0
+          byte  "308", "STATION ICON", 0
+          byte  "309", "STATUS TEXT", 0
+          byte  "30A", "STATUS TX RATE", 0
+          byte  "30B", "PACKET PATH", 0
+          byte  "30C", "PACKET TX", 0
+          byte  "30D", "TX INTERVAL", 0
+          byte  "30E", "UNPROTOCOL", 0
+          byte  "30F", "BEEP", 0
+          byte  "30G", "MILE/KILOMETER", 0
+          byte  "30H", "TEMPERATURE", 0
+          byte  "30I", "DATA BAND", 0
+          byte  "30J", "PACKET SPEED", 0
+          byte  "30K", "DIGIPEATER", 0
+          byte  "30L", "UIDIGI", 0
+          byte  "30M", "AUTO MSG REPLY", 0
+          byte  "30N", "REPLY MSG", 0
+          byte  "30O", "BLN GROUP", 0
+          byte  "30P", "MSG GROUP", 0
+          byte  "400", "SKY COMMAND", 0
+          byte  "401", "CMD CALLSIGN", 0
+          byte  "402", "TRP CALLSIGN", 0
+          byte  "403", "TONE FREQUENCY", 0
+          byte  "404", "SKY COMMAND", 0
+          byte  0, 0
+
+dat { font: 8 rows per character, bit 5 = leftmost pixel }
+
+g_tri_r   byte  $20,$30,$38,$3C,$38,$30,$20,$00
+g_tri_l   byte  $02,$06,$0E,$1E,$0E,$06,$02,$00
+g_low     byte  $00,$00,$00,$00,$00,$00,$1E,$00
+g_up_     byte  $08,$1C,$2A,$08,$08,$08,$08,$00
+g_dn_     byte  $08,$08,$08,$08,$2A,$1C,$08,$00
+g_ar_r    byte  $00,$08,$04,$3E,$04,$08,$00,$00
+g_ar_l    byte  $00,$08,$10,$3E,$10,$08,$00,$00
+g_deg_    byte  $0C,$12,$12,$0C,$00,$00,$00,$00
+
+font
+          byte  $00,$00,$00,$00,$00,$00,$00,$00   '  
+          byte  $08,$08,$08,$08,$00,$00,$08,$00   ' !
+          byte  $14,$14,$14,$00,$00,$00,$00,$00   ' "
+          byte  $14,$14,$3E,$14,$3E,$14,$14,$00   ' #
+          byte  $08,$1E,$28,$1C,$0A,$3C,$08,$00   ' $
+          byte  $30,$32,$04,$08,$10,$26,$06,$00   ' %
+          byte  $18,$24,$28,$10,$2A,$24,$1A,$00   ' &
+          byte  $18,$08,$10,$00,$00,$00,$00,$00   ' '
+          byte  $04,$08,$10,$10,$10,$08,$04,$00   ' (
+          byte  $10,$08,$04,$04,$04,$08,$10,$00   ' )
+          byte  $00,$14,$08,$3E,$08,$14,$00,$00   ' *
+          byte  $00,$08,$08,$3E,$08,$08,$00,$00   ' +
+          byte  $00,$00,$00,$00,$18,$08,$10,$00   ' ,
+          byte  $00,$00,$00,$3E,$00,$00,$00,$00   ' -
+          byte  $00,$00,$00,$00,$18,$18,$00,$00   ' .
+          byte  $00,$02,$04,$08,$10,$20,$00,$00   ' /
+          byte  $1C,$22,$26,$2A,$32,$22,$1C,$00   ' 0
+          byte  $08,$18,$08,$08,$08,$08,$1C,$00   ' 1
+          byte  $1C,$22,$02,$04,$08,$10,$3E,$00   ' 2
+          byte  $3E,$04,$08,$04,$02,$22,$1C,$00   ' 3
+          byte  $04,$0C,$14,$24,$3E,$04,$04,$00   ' 4
+          byte  $3E,$20,$3C,$02,$02,$22,$1C,$00   ' 5
+          byte  $0C,$10,$20,$3C,$22,$22,$1C,$00   ' 6
+          byte  $3E,$02,$04,$08,$10,$10,$10,$00   ' 7
+          byte  $1C,$22,$22,$1C,$22,$22,$1C,$00   ' 8
+          byte  $1C,$22,$22,$1E,$02,$04,$18,$00   ' 9
+          byte  $00,$18,$18,$00,$18,$18,$00,$00   ' :
+          byte  $00,$18,$18,$00,$18,$08,$10,$00   ' ;
+          byte  $02,$04,$08,$10,$08,$04,$02,$00   ' <
+          byte  $00,$00,$3E,$00,$3E,$00,$00,$00   ' =
+          byte  $20,$10,$08,$04,$08,$10,$20,$00   ' >
+          byte  $1C,$22,$02,$04,$08,$00,$08,$00   ' ?
+          byte  $1C,$22,$02,$1A,$2A,$2A,$1C,$00   ' @
+          byte  $1C,$22,$22,$22,$3E,$22,$22,$00   ' A
+          byte  $3C,$22,$22,$3C,$22,$22,$3C,$00   ' B
+          byte  $1C,$22,$20,$20,$20,$22,$1C,$00   ' C
+          byte  $38,$24,$22,$22,$22,$24,$38,$00   ' D
+          byte  $3E,$20,$20,$3C,$20,$20,$3E,$00   ' E
+          byte  $3E,$20,$20,$38,$20,$20,$20,$00   ' F
+          byte  $1C,$22,$20,$20,$26,$22,$1C,$00   ' G
+          byte  $22,$22,$22,$3E,$22,$22,$22,$00   ' H
+          byte  $1C,$08,$08,$08,$08,$08,$1C,$00   ' I
+          byte  $0E,$04,$04,$04,$04,$24,$18,$00   ' J
+          byte  $22,$24,$28,$30,$28,$24,$22,$00   ' K
+          byte  $20,$20,$20,$20,$20,$20,$3E,$00   ' L
+          byte  $22,$36,$2A,$22,$22,$22,$22,$00   ' M
+          byte  $22,$22,$32,$2A,$26,$22,$22,$00   ' N
+          byte  $1C,$22,$22,$22,$22,$22,$1C,$00   ' O
+          byte  $3C,$22,$22,$3C,$20,$20,$20,$00   ' P
+          byte  $1C,$22,$22,$22,$2A,$24,$1A,$00   ' Q
+          byte  $3C,$22,$22,$3C,$28,$24,$22,$00   ' R
+          byte  $1E,$20,$20,$1C,$02,$02,$3C,$00   ' S
+          byte  $3E,$08,$08,$08,$08,$08,$08,$00   ' T
+          byte  $22,$22,$22,$22,$22,$22,$1C,$00   ' U
+          byte  $22,$22,$22,$22,$22,$14,$08,$00   ' V
+          byte  $22,$22,$22,$2A,$2A,$36,$22,$00   ' W
+          byte  $22,$22,$14,$08,$14,$22,$22,$00   ' X
+          byte  $22,$22,$14,$08,$08,$08,$08,$00   ' Y
+          byte  $3E,$02,$04,$08,$10,$20,$3E,$00   ' Z
+          byte  $0E,$08,$08,$08,$08,$08,$0E,$00   ' [
+          byte  $00,$20,$10,$08,$04,$02,$00,$00   ' \
+          byte  $38,$08,$08,$08,$08,$08,$38,$00   ' ]
+          byte  $08,$14,$22,$00,$00,$00,$00,$00   ' ^
+          byte  $00,$00,$00,$00,$00,$00,$3E,$00   ' _
+          byte  $10,$08,$04,$00,$00,$00,$00,$00   ' `
+          byte  $00,$00,$1C,$02,$1E,$22,$1E,$00   ' a
+          byte  $20,$20,$2C,$32,$22,$22,$3C,$00   ' b
+          byte  $00,$00,$1C,$20,$20,$22,$1C,$00   ' c
+          byte  $02,$02,$1A,$26,$22,$22,$1E,$00   ' d
+          byte  $00,$00,$1C,$22,$3E,$20,$1C,$00   ' e
+          byte  $0C,$12,$10,$38,$10,$10,$10,$00   ' f
+          byte  $00,$00,$1E,$22,$1E,$02,$0C,$00   ' g
+          byte  $20,$20,$2C,$32,$22,$22,$22,$00   ' h
+          byte  $08,$00,$18,$08,$08,$08,$1C,$00   ' i
+          byte  $04,$00,$0C,$04,$04,$24,$18,$00   ' j
+          byte  $10,$10,$12,$14,$18,$14,$12,$00   ' k
+          byte  $18,$08,$08,$08,$08,$08,$1C,$00   ' l
+          byte  $00,$00,$34,$2A,$2A,$22,$22,$00   ' m
+          byte  $00,$00,$2C,$32,$22,$22,$22,$00   ' n
+          byte  $00,$00,$1C,$22,$22,$22,$1C,$00   ' o
+          byte  $00,$00,$3C,$22,$3C,$20,$20,$00   ' p
+          byte  $00,$00,$1A,$26,$1E,$02,$02,$00   ' q
+          byte  $00,$00,$2C,$32,$20,$20,$20,$00   ' r
+          byte  $00,$00,$1C,$20,$1C,$02,$3C,$00   ' s
+          byte  $10,$10,$38,$10,$10,$12,$0C,$00   ' t
+          byte  $00,$00,$22,$22,$22,$26,$1A,$00   ' u
+          byte  $00,$00,$22,$22,$22,$14,$08,$00   ' v
+          byte  $00,$00,$22,$22,$2A,$2A,$14,$00   ' w
+          byte  $00,$00,$22,$14,$08,$14,$22,$00   ' x
+          byte  $00,$00,$22,$22,$1E,$02,$1C,$00   ' y
+          byte  $00,$00,$3E,$04,$08,$10,$3E,$00   ' z
+          byte  $04,$08,$08,$10,$08,$08,$04,$00   ' {
+          byte  $08,$08,$08,$08,$08,$08,$08,$00   ' |
+          byte  $10,$08,$08,$04,$08,$08,$10,$00   ' }
+          byte  $00,$00,$00,$1A,$24,$00,$00,$00   ' ~
