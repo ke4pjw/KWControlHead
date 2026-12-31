@@ -199,6 +199,13 @@ pub key_down(code) : ok
     return inject_body(code, 0, 0)
 
 
+pub key_up() : ok
+
+  '' Button let go after key_down(): the end marker alone.
+
+  return inject_body(KEY_END, 0, 0)
+
+
 pub held_key(code) : ok
 
   '' Report button $81..$8E as held at power-on.  Not MR: that starts a full reset.

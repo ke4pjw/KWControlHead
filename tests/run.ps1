@@ -51,7 +51,7 @@ function Read-Cases([string]$file) {
 }
 
 $script:rx = New-Object Text.StringBuilder
-function Pump { $s = $p.ReadExisting(); if ($s) { $null = $rx.Append($s) } else { Start-Sleep -Milliseconds 1 } }
+function Pump { $s = $p.ReadExisting(); if ($s) { $null = $rx.Append($s); if ($script:radioLog) { $script:radioLog.Write($s) } } else { Start-Sleep -Milliseconds 1 } }
 
 # Send TNEW, the frames and TDRAW.  The P2 answers each frame with "." and has a 512-byte buffer.
 function Run-Case($c) {
@@ -140,8 +140,11 @@ try {
       if ($Match -eq '.') { Save-Sheets $file $pics }
     }
   }
-  if (($Radio -or $RadioOnly) -and -not $Update) { . "$PSScriptRoot\radio.ps1"; Test-Radio $Match }
-} finally { $p.Close() }
+  if (($Radio -or $RadioOnly) -and -not $Update) {
+    $script:radioLog = New-Object IO.StreamWriter "$outDir\radio_$(Get-Date -Format 'yyyyMMdd_HHmmss').log"; $script:radioLog.AutoFlush = $true
+    . "$PSScriptRoot\radio.ps1"; Test-Radio $Match
+  }
+} finally { $p.Close(); if ($script:radioLog) { $script:radioLog.Close() } }
 if ($radioTotal) { "$($radioTotal - $radioFail) of $radioTotal radio tests passed, $radioFail failed" }
 "$($total - $fail) of $total screen tests passed, $fail failed, $([int]$clock.Elapsed.TotalSeconds) s$(if ($Update) { ' (known good results rewritten)' })"
 exit ($fail + $radioFail)

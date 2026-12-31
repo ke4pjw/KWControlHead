@@ -448,6 +448,33 @@
   2Q
   s\06\07 1:!\08W4TST-3\00\00 23:02   WARN               Meeting at the clubhouse on Tuesday at seven
 
+[odd_split_store]
++home
+  43
+  P0   
+  D4
+
+[odd_split_recalled]
++home
+  P0 10
+  D4
+  F1
+
+[odd_split_band_b]
++home
+  Q0 10
+  E4
+
+[notice_dropped_at_restart]
++home
+  V12           OPENING TNC
+  01
+
+[resetting]
++home
+  2K
+  e0
+
 [clear_memory]
 +home
   2D

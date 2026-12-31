@@ -14,14 +14,17 @@ function Send-Radio([string]$cmd) {
     $safe = if ($script:kfunc -eq '0') { 'KEY 8[24789BC]|TAP 040 296' } else { 'KEY 8[247]|TAP 040 296' }
     if ($cmd -cnotmatch "^($safe)$") { throw "refused while BCON is on the screen: $cmd" }
   }
-  $null = $rx.Clear(); $p.Write("$cmd`r")
+  $null = $rx.Clear(); if ($script:radioLog) { $script:radioLog.WriteLine("`r`n>>> $(Get-Date -Format 'HH:mm:ss.fff') $cmd") }
+  $p.Write("$cmd`r")
 }
 
 function Frames { [regex]::Matches($rx.ToString(), '(?m)BODY: (.*?)\r$') | ForEach-Object {
   $f = $_.Groups[1].Value
+  # Channel display with scan and demo mode on: seen twice as a deck that ignores every key until RESET
+  if ($f -cmatch '^(4A|e1|7.1)$') { throw "stopped: the radio reports $f, see the last command in the newest tests\out\radio_*.log" }
   if ($f -cmatch '^4(.)$') { $script:mode = $Matches[1] }
   if ($f -cmatch '^k(.)$') { $script:kfunc = $Matches[1] }
-  if ($f -cmatch '^V.*OPENING TNC') { $script:tncBusy = $true } elseif ($f -cmatch '^V0$') { $script:tncBusy = $false }
+  if ($f -cmatch '^V.*OPENING TNC') { $script:tncBusy = $true } elseif ($f -cmatch '^V0$|^01$') { $script:tncBusy = $false }
   $f } }
 
 # Nobody touches the real head during the tests, so all it may send is its knob positions; [0x80]2

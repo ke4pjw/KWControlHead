@@ -58,6 +58,7 @@ con { internal }
   G_EMPTY = $1C                                                ' hollow marker: memory channel not used
   G_ASC   = $1D                                                ' antenna: automatic simplex check
   G_STAR  = $1E                                                ' memory channel locked out of scans
+  G_PM    = $1F                                                ' plus-minus: odd split
   G_DEG   = $DF
 
   SIDE_W  = 58                                                 ' side key boxes
@@ -253,6 +254,7 @@ pub feed(p, len) | t, i
       t_splash := getms()
     elseif byte[p][1] <> "1"                                   ' off: the next start says e1 again if demo is on
       byte[tag("e")] := 0
+    byte[tag("V")] := 0                                        ' a new state dump: the deck does not clear an old notice
 
   if (t == "b") and (len == 5) and byte[tag("b")][4]            ' short form: same menu item, only its value changes
     bytemove(tag("b"), p + 1, 4)                             ' so keep focus and cursor
@@ -322,6 +324,8 @@ pub draw(blink) | s
             text(MX, MY2, string("CLEAR"), 5, 4, 6)
             are_you_sure()
             p_soft := @k_sure
+    "K"   : text((W - 10 * CW) / 2, MY1, string("RESETTING!"), 10, 4, 6)       ' RESET button, about 4 s
+            text((W - 14 * CW) / 2, MY2, string("WAIT A MOMENT."), 14, 4, 6)
     "3"   : draw_status()
             draw_list()
     "W"   : draw_status()
@@ -452,6 +456,9 @@ pri main_keys(m)
                return
     "D"      : p_soft := @k_esc                                ' tone scan
                return
+    "3"      : p_soft := @k_esc                                ' odd split: choose the transmit frequency
+               side_key(0, 2, LB_MIN)
+               return
     "9", "E" : p_soft := @k_lock                               ' locked: F stays usable for unlocking
                text(216, SOFT_Y + 14, string("LOCK"), 4, 2, 2)
                return
@@ -519,6 +526,7 @@ pri band_header(x, b, e) | p, c
   case c
     "1" : glyph(x + 96, 30, "+", 2, 2)
     "2" : glyph(x + 96, 30, "-", 2, 2)
+    "4" : glyph(x + 96, 30, G_PM, 2, 2)                        ' odd split memory
   c := byte[tag(b ? "G" : "F")]
   case c
     "1" : glyph(x + 132, 30, "R", 2, 2)
@@ -1225,6 +1233,7 @@ pri glyph(x, y, c, sx, sy) | p, r, bits, i, a, v, byte wide[8]
     G_EMPTY   : p := @g_empt
     G_ASC     : p := @g_asc_
     G_STAR    : p := @g_star_
+    G_PM      : p := @g_pm_
     other     : return
   if sx == 5
     repeat r from 0 to 7
@@ -1519,6 +1528,7 @@ g_ar_l    byte  $00,$08,$10,$3E,$10,$08,$00,$00
 g_empt    byte  $00,$18,$14,$12,$14,$18,$00,$00
 g_asc_    byte  $3E,$1C,$1C,$08,$08,$08,$08,$00
 g_star_   byte  $08,$08,$3E,$1C,$1C,$36,$22,$00
+g_pm_     byte  $08,$08,$3E,$08,$08,$00,$3E,$00
 
 font
           byte  $00,$00,$00,$00,$00,$00,$00,$00   '  

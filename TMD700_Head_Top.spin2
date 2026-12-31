@@ -46,6 +46,7 @@ con
   BLINK_MS = 400
   DEMO_WAIT_MS  = 600                                          ' power-on: the deck reports e1 within 0.2 s
   DEMO_RETRY_MS = 1_000
+  PRESS_MS = 100                                               ' KEY and TAP: time from press to release
   HOLD_MS  = 930                                               ' long press adds $10 to the keycode
   SETTLE_MS = 30                                               ' contact this long before the position is read
   LIFT_MS  = 60                                                ' released this long = finger is up (pen contacts chatter)
@@ -73,6 +74,8 @@ var
   long  n_idle
   long  shown[scr.FB_BYTES / 4]                                ' what the LCD currently shows
   long  powered
+  long  t_press                                                ' when tap_key() pressed
+  byte  releasing                                              ' ... and its release is still to come
   long  t_state, t_down, t_last, t_key, t_x, t_y                         ' touch: 0 idle, 1 settling, 2 key held, 3 done
   long  colours                                                ' fg << 16 | bg in use
   long  want_demo, demo_tries, t_demo                          ' demo mode wanted; switch attempts left; next one
@@ -124,6 +127,8 @@ pub main() | p, alive, dirty, blink, t_blink
         scr.draw(blink)
       if LCD_ON
         show_lcd()
+    if releasing and ((getms() - t_press) >= PRESS_MS)
+      release()
     if LCD_ON
       check_touch()
     check_demo()
@@ -217,10 +222,15 @@ pri show_lcd() | y, i, lo, hi, p, q
 
 pri check_touch() | now, x, y
 
-  '' Called every pass; never waits.  A key is sent when the finger lifts, or as its long-press
-  '' code once held for HOLD_MS.
+  '' Called every pass; never waits.  As on the Kenwood head: the key is sent when pressed, its
+  '' long-press code follows once held for HOLD_MS, and the end marker when the finger lifts.
+  '' The deck needs both: long M.IN (odd split) does nothing without the first code.
+  '' PWR acts when let go, or once held.
 
   now := getms()
+  if (t_state == 2) and t_key and ((now - t_down) >= HOLD_MS) and ((t_last - t_down) >= HOLD_MS)
+    touch_send(t_key | $10)
+    t_state := 3
   if lcd.Touched()
     t_last := now
     case t_state
@@ -232,20 +242,25 @@ pri check_touch() | now, x, y
             t_x := x
             t_y := y
             t_state := 2
-      2 : if (now - t_down) >= HOLD_MS and t_key
-            touch_press(t_key | $10)
-            t_state := 3
+            if t_key and (t_key <> scr.KEY_PWR)
+              touch_send(t_key)
   elseif t_state and ((now - t_last) >= LIFT_MS)
-    if (t_state == 2) and t_key
-      touch_press(t_key)
+    if t_key and (t_state >= 2)
+      if t_key <> scr.KEY_PWR
+        mitm.key_up()
+      elseif t_state == 2
+        touch_send(t_key)
     elseif t_state == 2
       term.fstr2(string("TOUCH at %d,%d: nothing there\r\n"), t_x, t_y)
     t_state := 0
 
 
-pri touch_press(k) | ok
+pri touch_send(k) | ok
 
-  ok := press(k)
+  if (k & !$10) == scr.KEY_PWR                                 ' (not "? :" -- spinc makes both calls)
+    ok := press(k)
+  else
+    ok := mitm.key_down(k)
   term.fstr4(string("TOUCH key %x at %d,%d -> %s\r\n"), k, t_x, t_y, ok ? string("ok") : string("FAILED"))
 
 
@@ -261,7 +276,25 @@ pri press(k) : ok
       return true
     return mitm.power(true)
   if k
-    return mitm.key(k)
+    return tap_key(k)
+
+
+pri tap_key(k) : ok
+
+  '' Press k; the main loop lets go after PRESS_MS.  A finger never does both within 1 ms.
+
+  release()
+  ok := mitm.key_down(k)
+  if ok
+    t_press := getms()
+    releasing := true
+
+
+pri release()
+
+  if releasing
+    releasing := false
+    mitm.key_up()
 
 
 pri dump(p) | y, i, v, n
@@ -352,7 +385,16 @@ pri run_cmd() | ok, a, b, p_keys
   elseif (cmdlen == 12) and prefix(string("HOLD ")) and ((a := dec3(5)) >= 0) and ((b := dec3(9)) >= 0)
     a := scr.touch_key(a, b)
     term.fstr1(string("HOLD key %d\r\n"), a)
-    ok := a ? press(a | $10) : false
+    if a and (t_state == 0)                                   ' check_touch() does the rest
+      t_key := a
+      t_x := dec3(5)
+      t_y := b
+      t_down := getms()
+      t_last := t_down + HOLD_MS
+      t_state := 2
+      ok := true
+      if a <> scr.KEY_PWR
+        ok := mitm.key_down(a)
   elseif (cmdlen == 11) and prefix(string("TAP ")) and ((a := dec3(4)) >= 0) and ((b := dec3(8)) >= 0)
     a := scr.touch_key(a, b)
     term.fstr1(string("TAP key %d\r\n"), a)
@@ -363,7 +405,7 @@ pri run_cmd() | ok, a, b, p_keys
     shown_test := true
     ok := true
   elseif (cmdlen == 6) and prefix(string("KEY ")) and ((a := hex2(4)) >= 0)
-    ok := mitm.key(a)
+    ok := tap_key(a)
   elseif (cmdlen == 7) and prefix(string("DOWN ")) and ((a := hex2(5)) >= 0)
     ok := mitm.key_down(a)
   elseif (cmdlen == 7) and prefix(string("HELD ")) and ((a := hex2(5)) >= 0)
