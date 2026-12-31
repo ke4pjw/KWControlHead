@@ -88,6 +88,7 @@ Tags `N`, `O`, `P`, and `Q` are context-sensitive — they carry different data 
 | `I` | Band B blink mask | `I?30`; `I000` | Same as `H`, for the `O` field. |
 | `J` | Band A RX/TX status | `J0`=squelch closed; `J1`=squelch open (signal present); `J2`=transmitting | 3-state. During TX, body also sends L tag showing TX power level. Confirmed ScenarioTX_V1.csv. |
 | `K` | Band B BUSY indicator | `K1`=squelch open; `K0`=squelch closed | Band B equivalent of `J`. |
+| `L` / `M` (look) | S / TX-power meter, Band A / B | `L30`=3 blocks, `M70`=7, `L00`=blank | First digit 0-7 = blocks lit from the left, to the right of BUSY: two thin, three medium, two tall, bottoms aligned; unlit blank. Drawn whether or not BUSY shows. With `J2` the label is `ONAIR`. Confirmed 2026-12-30 by sending levels to the real head. |
 | `2` | Display state indicator | `20`=main, TNC off; `21`=main, TNC on; `22`=menu; `23`=APRS list; `2L`=position; `2N`=packet detail; `2O`=message menu; `2P`=message list; `2Q`=message; `2U`=DX list; `2W`=packet monitor | **Extended and corrected 2026-12-30.** With `20` the head blanks the whole TNC line and the "D" mark. Single-band display is bit 2 of `=`, not this tag. |
 | `0` | Power state indicator | `00`=standby (DC applied, last state OFF); `01`=powered on and active | Body checks stored last-power-state in SPI EEPROM on DC application. If last OFF → `00` (standby); head must send `[0x0D]` (power button) to trigger `01`+state dump. If last ON → `01` immediately, state dump follows ~100ms later without button press. The `[0x0D]` handshake only occurs on soft power-on via button. Confirmed powerapplied-thenpresspower.csv and powerapplied-laststatepowedon.csv. |
 | `1` | Unknown (boot state) | `11` observed in every boot dump, after `d` tag | Payload always `1` in all captures. Appears between power-on message and mute status. Meaning unclear — possibly display layout or configuration flag. Confirmed in factory-default boot. |
@@ -96,7 +97,7 @@ Tags `N`, `O`, `P`, and `Q` are context-sensitive — they carry different data 
 | `k` | Mode setting status (tentative) | `k0` observed when menu 1-5 "MODE1" saved | Lowercase — distinct from `K` (Band B RX/TX). Appears in boot block. Linked to mode configuration item 1-5. Confirmed present ScenarioMenu1-1to1-3. |
 | `e` | DEMO mode indicator | `e1`=demo mode active; `e0`=normal (both confirmed) | Body sends `e1` right after the boot state dump when the head requested demo mode (head sends `0xA7` = `[F]` held at power-on). Lowercase — distinct from any uppercase tag. The demo itself (graphics screen, DIM cycling, video-invert) runs **entirely in the head** with no further tag exchange. Confirmed 2026-07-04 via P2 MITM. |
 | `T` | APRS received-station popup | `T10[0x06]KM4BJZ-2[0x00]  ...Grundy County ARES...`; `T0`=clear | Carries a decoded APRS packet for on-screen display. Format: `T10` + `0x06` (field-start, same marker as text-edit) + station callsign + `0x00` + comment/status text (fixed-width, space-padded to display columns; `0x00` pads, `0x7F` seen for special glyphs). Accompanied by display-mode `4C`; `T0` + `40` clears the popup. Confirmed 2026-07-04 via P2 MITM on live 144.390 traffic. |
-| `` ` `` | APRS packet DETAIL view (0x60) | `` `1N4CKV-1``; `` `4EM66HJ``; `` `7N 36[0xDF]22.50'``; `` `Cpw25W h0080' ant6dB omni`` | Sub-indexed: `` `X `` where X = `0`..`C`,`D` selects a field of the full station detail. Observed: `` `1 ``=callsign, `` `2 ``=time heard, `` `4 ``=grid square, `` `5 ``=distance, `` `7 ``=latitude, `` `8 ``=longitude, `` `9 ``=comment/status text, `` `B ``=station type (FIXED/MOVING/Mic-E/…), `` `C ``=capability field — **PHG** for fixed stations (`pw25W h0080' ant6dB omni`) or **course/speed** for moving (`cse247[0xDF] s000m`); `` `0 ``=list index/packet#; `` `3/`6/`A/`D `` = misc flags (TBD). Fields confirmed by comparing a FIXED vs MOVING station. `[0xDF]`=degree symbol. Entered from an APRS popup by pressing **Details** (`0x8C`); display-state → `2N`. Confirmed 2026-07-06. |
+| `` ` `` | APRS packet DETAIL view (0x60) | `` `1N4CKV-1``; `` `4EM66HJ``; `` `7N 36[0xDF]22.50'``; `` `Cpw25W h0080' ant6dB omni`` | Sub-indexed: `` `X `` where X = `0`..`C`,`D` selects a field of the full station detail. Observed: `` `1 ``=callsign, `` `2 ``=time heard, `` `4 ``=grid square, `` `5 ``=distance, `` `7 ``=latitude, `` `8 ``=longitude, `` `9 ``=comment/status text, `` `B ``=station type (FIXED/MOVING/Mic-E/…), `` `C ``=capability field — **PHG** for fixed stations (`pw25W h0080' ant6dB omni`) or **course/speed** for moving (`cse247[0xDF] s000m`); `` `0 ``=list index/packet#; `` `3 ``=station icon (see icon table), `` `A ``=bearing in degrees, `` `6 ``=probably the bearing arrow, `` `D ``=flag (TBD). Fields confirmed by comparing a FIXED vs MOVING station. `[0xDF]`=degree symbol. Entered from an APRS popup by pressing **Details** (`0x8C`); display-state → `2N`. Confirmed 2026-07-06. |
 | `o` | APRS packet LIST view (0x6F) | `o11 1:WA4HR-2[0x00][0x00] 23:03 MOVING`; bare `o2` = move highlight to row 2 | Lowercase o (distinct from `O`=VFO B). Format: `o` + **highlight-row(1–5)** + **line-row(1–5)** + ` <index>:<callsign> <time> <type>`. A bare `oN` moves the cursor highlight to row N without redrawing content. Scrolled with the **tuning encoder `0x8F`** (01=up, FF=down); deck manages a scrolling window over the full buffer (40+ entries). Station types: FIXED/MOVING/Mic-E/WEATHER/OBJECT/STATUS/TM-D700/TH-D7/COMPRESS. Reached via **Back** (`0x87`) from detail; display-state → `23`. Confirmed 2026-07-06. |
 | `m` | Unread message count | `m05`; `m04` after opening one message | Shown after a page icon on the TNC line; hidden when `00`. Confirmed 2026-12-30. |
 | `q` | Message menu | `q1` | Highlighted entry: 1=LIST, 2=INPUT, 3=TRANSMIT (names drawn by the head). Display state `2O`. |
@@ -360,3 +361,24 @@ added **174, 225, 431** (missed during the scroll capture) for the complete set 
 606 612 624 627 631 632 654 662 664
 703 712 723 731 732 734 743 754
 ```
+
+---
+
+## APRS Station Icon Codes (2026-12-30)
+
+Drawn by the head from its own set; the deck sends only the code. Menu 3-8: `c30` + code (`c3001`).
+Packet detail: `` `3 `` + code + overlay character + space (`` `30ES ``); the overlay is drawn at the
+icon's upper left. Frames shorter than that are ignored. 17 x 16 dots each; the exact dots are in
+`tmd700_screen.spin2` (`icons`). Menu 3-8 offers 00-0E; 0F-0I were only seen for received stations or
+by sending the code. Higher codes show memory contents, not icons. The demo mode uses the same set.
+
+| Code | Icon | Code | Icon | Code | Icon |
+|---|---|---|---|---|---|
+| `00` | Kenwood W | `07` | Car | `0E` | Star (digipeater) |
+| `01` | House | `08` | Motorcycle | `0F` | Diamond with G (gateway) |
+| `02` | Tent | `09` | Jeep | `0G` | WX (weather) |
+| `03` | Sailboat | `0A` | Recreational vehicle | `0H` | Runner |
+| `04` | SSTV | `0B` | Pickup | `0I` | Triangle |
+| `05` | Aircraft | `0C` | Van | | |
+| `06` | Power boat | `0D` | Truck | | |
+

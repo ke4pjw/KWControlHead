@@ -229,6 +229,70 @@ in the left column (see "Changing a value").
 
 ---
 
+## Choices exactly as shown
+
+Read from the radio 2026-12-30 by stepping through each item without saving; in the order the
+`↑` key gives them, starting at the value then set. `3-6` includes `EMERGENCY !` - take care when testing.
+
+| No. | Choices |
+|---|---|
+| 1-1-2 | `LEVEL  1 ... LEVEL 16 (does not wrap)` |
+| 1-1-3 | `POSITIVE`, `NEGATIVE` |
+| 1-1-4 | `OFF`, `ON` |
+| 1-2-1 | `LEVEL 5`, `LEVEL 6`, `LEVEL 7`, `OFF`, `LEVEL 1`, `LEVEL 2`, `LEVEL 3`, `LEVEL 4` |
+| 1-2-2 | `ON`, `OFF` |
+| 1-2-3 | `MODE1`, `MODE2` |
+| 1-3-2 | `OFF`, `ON` |
+| 1-3-3 | `OFF`, `125 ms`, `250 ms`, `500 ms` |
+| 1-3-4 | `FM`, `AM` |
+| 1-3-5 | `OFF`, `ON` |
+| 1-4-1 | `ON`, `OFF` |
+| 1-4-2 | `OFF`, `ON` |
+| 1-5-2 | `FAST`, `SLOW` |
+| 1-5-3 | `500 ms`, `750 ms`, `1000 ms`, `1500 ms`, `2000 ms`, `100 ms`, `250 ms` |
+| 1-6-1 | `A`, `B`, `A:TX B:RX`, `A:RX B:TX` |
+| 1-6-2 | `DATA (RX) BAND`, `A AND B BANDS` |
+| 1-7-2 | `ON`, `OFF` |
+| 1-7-3 | `CALL`, `1750` |
+| 1-7-4 | `OFF`, `ON` |
+| 1-7-5 | `OFF`, `ON` |
+| 1-7-6 | `OFF`, `LOCKED-BAND`, `CROSS-BAND` |
+| 1-8-1 | see list below |
+| 1-8-2 | see list below |
+| 1-8-3 | see list below |
+| 1-8-4 | see list below |
+| 1-8-5 | `OFF`, `ON` |
+| 1-8-6 | `OFF`, `ON` |
+| 1-9-1 | `TIME`, `CARRIER`, `SEEK` |
+| 1-9-2 | `MODE 2: 61ch`, `MODE 3: 91ch`, `MODE 4:181ch`, `MODE 1: 31ch` |
+| 1-9-3 | `OFF`, `ON` |
+| 1-9-4 | `10 min`, `3 min`, `5 min` |
+| 1-9-5 | `9600 bps`, `19200 bps`, `38400 bps`, `57600 bps` |
+| 1-9-6 | `1200 bps`, `9600 bps` |
+| 1-A-2 | `OFF`, `ON` |
+| 1-A-3 | `OFF`, `ON` |
+| 2-2 | `WHITE`, `BLACK`, `BLUE`, `RED`, `MAGENTA`, `GREEN`, `CYAN`, `YELLOW` |
+| 2-9 | `OFF`, `ON` |
+| 3-2 | `NOT USED`, `NMEA`, `NMEA96` |
+| 3-3 | `OFF`, `6 DIGITS NMEA`, `7 DIGITS NMEA`, `8 DIGITS NMEA`, `9 DIGITS NMEA`, `6 DIGITS MAGELLAN`, `DGPS` |
+| 3-5 | `OFF`, `1 DIGIT`, `2 DIGITS`, `3 DIGITS`, `4 DIGITS` |
+| 3-6 | `Off Duty`, `Enroute`, `In Service`, `Returning`, `Committed`, `Special`, `PRIORITY`, `CUSTOM 0`, `CUSTOM 1`, `CUSTOM 2`, `CUSTOM 3`, `CUSTOM 4`, `CUSTOM 5`, `CUSTOM 6`, `EMERGENCY !` |
+| 3-7 | `OFF`, `10 mi, 20 mi ... (steps of 10)` |
+| 3-A | `OFF`, `1/1`, `1/2`, `1/3`, `1/4`, `1/5`, `1/6`, `1/7`, `1/8` |
+| 3-C | `MANUAL`, `PTT`, `AUTO` |
+| 3-D | `3 min`, `5 min`, `10 min`, `20 min`, `30 min`, `0.2 min`, `0.5 min`, `1 min`, `2 min` |
+| 3-F | `ALL`, `OFF`, `MINE`, `ALL NEW` |
+| 3-G | `mile`, `km` |
+| 3-H | `°F`, `°C` |
+| 3-J | `1200 bps`, `9600 bps` |
+| 3-K | `OFF`, `ON` |
+| 3-M | `OFF`, `ON` |
+| 4-4 | `OFF`, `COMMANDER`, `TRANSPORTER` |
+
+Mic key functions (1-8-1 to 1-8-4), from `A/B`: `MONITOR`, `ENTER`, `VOICE`, `1750`, `PM`, `MENU`, `VFO`, `MR`, `CALL`, `MHz`, `TONE`, `REV`, `LOW`, `MUTE`, `CTRL`, `PM.IN`, `A.B.C.`, `M>V`, `M.IN`, `C.IN`, `LOCK`, `T.SEL`, `SHIFT`, `STEP`, `VISUAL`, `DIM`, `SUB-BAND SEL`, `DX`, `TNC`, `LIST`, `P.MON`, `BCON`, `MSG`. The list may continue past `MSG`.
+
+---
+
 ## Notes cross-linking to the protocol RE
 
 - **`1-9-6` Data port (1200/9600 bps)** and **`3-J` Packet transfer rate** are the over-air packet

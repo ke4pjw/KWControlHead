@@ -61,7 +61,7 @@ con { internal }
 var
 
   '' shared with the forwarder cog via PTRA (must stay first / contiguous)
-  long  mbox[8]                                               ' [0]bitmode [1]wr_idx [2]@ring [3]@stage [4]ticks/ms [5]inject request
+  long  mbox[8]                                               ' [0]bitmode [1]wr_idx [2]@ring [3]@stage [4]ticks/ms [5]inject to deck [6]inject to head
   rxframe ring[RING_N]                                        ' the frame ring
   byte  stage[2 * MAXPAY]                                     ' forwarder per-direction payload assembly
 
@@ -85,6 +85,7 @@ pub start(mode) : cog
   mbox[3] := @stage
   mbox[4] := clkfreq / 1000                                   ' clock ticks per millisecond
   mbox[5] := 0                                                ' no injection pending
+  mbox[6] := 0
 
   rd_idx  := 0
   n_over  := 0
@@ -141,9 +142,9 @@ pub overflows() : n
   return n_over
 
 
-con { injection API -- P2-originated HEAD->BODY frames }
+con { injection API -- P2-originated frames, to the deck or to the head }
 
-  '' Frames are queued whole, only between the real head's own frames, so the two never
+  '' Frames are queued whole, only between the real sender's own frames, so the two never
   '' interleave.  Methods return TRUE once the forwarder has accepted the frame.
 
   KEY_FIRST = $81                                             ' button codes accepted by key()
@@ -162,7 +163,7 @@ pub power(on) : ok | c, w, t, ^rxframe f
     return inject_body($80, @c, 1)
 
   w := mbox[1]                                                ' watch the ring from here (read-only)
-  ifnot inject($0D, 0, 0, 1)
+  ifnot inject(5, $0D, 0, 0, 1)
     return false
 
   t := getct()
@@ -223,12 +224,13 @@ pub inject_body(tag, p_payload, len) : ok
 
   '' Queue one HEAD->BODY frame: tag, payload, 0x0D.  FALSE = too long or not accepted.
 
-  return inject(tag, p_payload, len, len + 2)
+  return inject(5, tag, p_payload, len, len + 2)
 
 
-pri inject(tag, p_payload, len, total) : ok | t
+pri inject(box, tag, p_payload, len, total) : ok | t
 
   '' Hand total bytes of [tag][payload][0x0D] to the forwarder (total = 1: tag byte alone).
+  '' box = mailbox slot: 5 to the deck, 6 to the head.
 
   if (fw_cog == 0) or (len < 0) or (len > MAXPAY)
     return false
@@ -237,18 +239,21 @@ pri inject(tag, p_payload, len, total) : ok | t
   if len
     bytemove(@injbuf + 1, p_payload, len)
   injbuf[len + 1] := $0D
-  mbox[5] := (total << 20) | @injbuf
+  mbox[box] := (total << 20) | @injbuf
 
   t := getct()
-  repeat while mbox[5]
+  repeat while mbox[box]
     if (getct() - t) > clkfreq / 10                           ' 100 ms: withdraw the request
-      mbox[5] := 0
+      mbox[box] := 0
       return false
   return true
 
 
-pub inject_head(tag, p_payload, len)
-  '' TODO: queue a generic BODY->HEAD frame (display testing).
+pub inject_head(tag, p_payload, len) : ok
+
+  '' Queue one BODY->HEAD frame, as if the deck had sent it: changes only the real head's display.
+
+  return inject(6, tag, p_payload, len, len + 2)
 
 dat { transparent forwarder + frame assembler + ms clock (PASM2) }
 
@@ -281,6 +286,9 @@ forwarder     mov       adr_wr, ptra
               mov       q_wr, #0                                ' HEAD->BODY queue (LUT) empty
               mov       q_rd, #0
               mov       h_last, #0
+              mov       r_wr, ##256                             ' BODY->HEAD queue: LUT 256..511
+              mov       r_rd, ##256
+              mov       b_last, #0
 
               ' ---- receive smart pins (P1 body-in, P3 head-in) ----
               fltl      #PIN_BODY_IN
@@ -318,12 +326,34 @@ fwd_loop
 
               ' ---- BODY -> HEAD ----
               testp     #PIN_BODY_IN            wc
-        if_nc jmp       #.chk_head
+        if_nc jmp       #.chk_injhead
               rdpin     rxb, #PIN_BODY_IN
               shr       rxb, #24
-              wypin     rxb, #PIN_HEAD_OUT                      ' forward now (passthrough)
+              mov       val, rxb
+              call      #r_put                                  ' queue for the head ...
+              call      #r_send                                 ' ... and forward now if TX is idle
+              mov       b_last, msnow
               mov       curdir, #DIR_BODY
               call      #frameByte
+
+.chk_injhead
+              ' ---- P2-originated BODY -> HEAD frame, only between the deck's own frames ----
+              rdlong    injreq, ptra[6]         wz
+        if_z  jmp       #.rdrain
+              tjz       b_len, #.injhead
+              mov       t0, msnow
+              sub       t0, b_last
+              cmp       t0, #20                 wc
+        if_b  jmp       #.rdrain
+.injhead      mov       injptr, injreq
+              zerox     injptr, #19
+              shr       injreq, #20
+.ihcpy        rdbyte    val, injptr
+              call      #r_put
+              add       injptr, #1
+              djnz      injreq, #.ihcpy
+              wrlong    #0, ptra[6]
+.rdrain       call      #r_send
 
 .chk_head
               ' ---- HEAD -> BODY ----
@@ -359,10 +389,10 @@ fwd_loop
 .drain        call      #q_send
               jmp       #fwd_loop
 
-'' q_put -- append val to the HEAD->BODY queue (512-byte LUT ring)
+'' q_put -- append val to the HEAD->BODY queue (256-byte ring, LUT 0..255)
 q_put         wrlut     val, q_wr
               add       q_wr, #1
-        _ret_ and       q_wr, #$1FF
+        _ret_ and       q_wr, #$FF
 
 '' q_send -- if TX to the deck is idle, send the oldest queued byte
 q_send        cmp       q_rd, q_wr              wz
@@ -372,8 +402,23 @@ q_send        cmp       q_rd, q_wr              wz
               rdlut     val, q_rd
               wypin     val, #PIN_BODY_OUT
               add       q_rd, #1
-        _ret_ and       q_rd, #$1FF
+        _ret_ and       q_rd, #$FF
 
+'' r_put / r_send -- the same for BODY->HEAD (LUT 256..511)
+r_put         wrlut     val, r_wr
+              add       r_wr, #1
+              and       r_wr, #$1FF
+        _ret_ bith      r_wr, #8
+
+r_send        cmp       r_rd, r_wr              wz
+        if_z  ret
+              rqpin     t0, #PIN_HEAD_OUT       wc              ' C = still shifting
+        if_c  ret
+              rdlut     val, r_rd
+              wypin     val, #PIN_HEAD_OUT
+              add       r_rd, #1
+              and       r_rd, #$1FF
+        _ret_ bith      r_rd, #8
 '' frameByte -- fold rxb (direction=curdir) into that direction's staging frame;
 '' commit a complete rxframe to the ring on a terminator / standalone byte.
 frameByte
@@ -526,6 +571,9 @@ val           res       1
 t0            res       1
 q_wr          res       1                                      ' HEAD->BODY queue indices
 q_rd          res       1
+r_wr          res       1                                      ' BODY->HEAD queue indices
+r_rd          res       1
+b_last        res       1                                      ' ms of last byte from the deck
 h_last        res       1                                      ' ms of last byte from the head
 injreq        res       1
 injptr        res       1

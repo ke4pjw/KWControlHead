@@ -92,9 +92,11 @@ var
   byte  sides                                                  ' side keys / bands currently touchable
   byte  fives                                                  ' list jump keys touchable
   byte  extra                                                  ' seventh key touchable
+  byte  using                                                  ' USE key touchable
   byte  editing                                                ' text editor keys touchable
   long  p_soft                                                 ' current bottom labels (6 x 6 chars)
   byte  num[8]
+  byte  posbuf[SLOT]
 
 
 pub start()
@@ -192,6 +194,7 @@ pub draw(blink) | s
   editing := false
   fives := false
   extra := false
+  using := false
 
   if byte[tag("0")] <> "1"                                     ' radio off: only the power key
     sides := true
@@ -226,8 +229,9 @@ pub draw(blink) | s
             seventh(string("POS"))
             p_soft := @k_msg
     "L"   : heading(MY1, string("MY POSITION"), true)
-            draw_position(tag("p"))
+            draw_position(tag("p"), blink)
             p_soft := @k_menu
+            use_key()
     other : draw_status()
             draw_main(blink)
 
@@ -388,14 +392,12 @@ pri draw_band(x, b, e, blink) | p, i, c, gx, n, mask, fy, fsy
   if c == "1"
     text(x, 206, string("BUSY"), 4, 2, 2)
   elseif c == "2"
-    text(x, 206, string("ON AIR"), 6, 2, 2)
-  if c == "1" or c == "2"
-    n := byte[tag(b ? "M" : "L")] - "0"
-    repeat i from 0 to 6
-      if i < n
-        fill(x + i * 24, 230, 20, 14)
-      else
-        fill(x + i * 24, 242, 20, 2)
+    text(x, 206, string("ONAIR"), 5, 2, 2)
+  n := byte[tag(b ? "M" : "L")] - "0"                          ' meter 0..7, shown whether or not BUSY is
+  repeat i from 0 to 6                                         ' seven blocks in three heights, unlit = blank
+    if i < n
+      c := lookupz(i : 4, 4, 8, 8, 8, 14, 14)
+      fill(x + 74 + i * 15, 220 - c, 12, c)
 
 
 pri blink_mask(p) : m | i
@@ -426,12 +428,25 @@ pri draw_menu(blink) | b, c, group, focus, x
 
   if byte[tag("p")]                                            ' position
     heading(MY1, menu_name(group, byte[b][2], byte[b][3]), true)
-    draw_position(tag("p"))
+    draw_position(tag("p"), blink)
+    if focus == 4
+      editor_keys()
+    elseif byte[tag("p")][1] == "0"
+      use_key()
     return
 
-  if focus >= 4 and (strsize(c) > 40 or byte[tag("z")])        ' long text
+  if (focus >= 3) and (byte[tag("z")] or (byte[c] == "1"))     ' status text, DTMF store: two large lines
     heading(MY1, menu_name(group, byte[b][2], byte[b][3]), true)
-    draw_long(strsize(c) > 40 ? c : tag("z"), blink)
+    draw_two_lines(byte[tag("z")] ? tag("z") : c, focus, blink)
+    if focus == 4
+      editor_keys()
+    elseif byte[tag("z")]
+      use_key()
+    return
+
+  if focus >= 4 and strsize(c) > 40                            ' long text
+    heading(MY1, menu_name(group, byte[b][2], byte[b][3]), true)
+    draw_long(c, blink)
     editor_keys()
     return
 
@@ -448,15 +463,19 @@ pri draw_menu(blink) | b, c, group, focus, x
     return
 
   if focus == 4
-    editor_keys()
+    if byte[b][5] == "A"                                       ' digits only
+      p_soft := @k_digits
+    else
+      editor_keys()
   if byte[tag("z")]                                            ' status text, first 18 columns
     text(MX + 24, MY3, tag("z") + 12, 18, 4, 6)
   elseif strsize(c) >= 3
     if (focus == 3) and blink
-      return
-    if byte[c] == "3"                                          ' station icon: picture not decoded yet
-      x := text(MX + 24 * 11, MY3, string("ICON "), 5, 4, 6)
-      text(x, MY3, c + 1, 3, 4, 6)
+      if byte[c] == "3"
+        return
+      c := blank_field(c, group, byte[b][2], byte[b][3])
+    if byte[c] == "3"                                          ' station icon: "30" + code
+      icon(MX + 19 * 24 - 55, MY3 - 4, c + 2, 3)
     else
       text(MX + 24, MY3, c + 3, 18, 4, 6)
       if focus == 4
@@ -519,7 +538,7 @@ pri draw_long(p, blink) | i, y, n
 
   n := strsize(p)
   y := LONG_Y
-  i := (p == tag("c")) ? 3 : 6                                ' skip the header characters
+  i := 3                                                       ' skip the header characters
   repeat while (i < n) and (y < EDIT_Y - 32)
     text(12, y, p + i, 25 <# (n - i), 3, 4)
     y += LONG_DY
@@ -528,17 +547,85 @@ pri draw_long(p, blink) | i, y, n
   cursor(12 + (i // 27) * 18, LONG_Y + (i / 27) * LONG_DY + 32, 18, blink)
 
 
-pri draw_position(p)
+pri draw_two_lines(src, focus, blink) | p, n
 
-  '' p = 7 header characters, " * 1:", name, latitude, longitude, grid square.
+  '' src = header (z: 6 characters, c: 3), then 2 x 18 characters starting in the marker column.
+  '' While choosing a slot (focus 3) its number blinks; while typing, header 1-2 = cursor column.
 
-  if strsize(p) < 51
+  n := (src == tag("z")) ? 6 : 3
+  p := @posbuf
+  bytemove(p, src, SLOT)
+  if (focus == 3) and blink
+    byte[p][n + ((n == 6) ? 3 : 1)] := " "
+  text(MX, MY2, p + n, 18, 4, 6)
+  if strsize(p) > n + 18
+    text(MX, MY3 - 8, p + n + 18, 18, 4, 6)
+  if focus == 4
+    n := dec2(p + 1) - 1
+    cursor(MX + (n // 18) * 24, (n < 18) ? MY2 + 45 : MY3 + 37, 24, blink)
+
+
+pri blank_field(c, g, cat, i) : p | n, k, d, was
+
+  '' Value with its blinking part blanked: all of it, or for the frequency range, time and date
+  '' only the number being edited (c header digit 3 = 0, 1, 2).
+
+  p := @posbuf
+  bytemove(p, c, SLOT)
+  n := byte[c][2] - "0"
+  k := (g == "1") and ((cat == "3" and i == "1") or (cat == "6" and (i == "3" or i == "4")))
+  was := false
+  d := -1
+  repeat i from 3 to strsize(c) - 1
+    if k
+      cat := (byte[c][i] >= "0") and (byte[c][i] <= "?") and (byte[c][i] <> ":")
+      if cat and not was
+        d++
+      was := cat
+      if cat and (d == n)
+        byte[p][i] := " "
+    else
+      byte[p][i] := " "
+
+
+pri draw_position(src, blink) | p, f, n
+
+  '' src = 6 header digits, " * 1:", marker + name, marker + latitude, marker + longitude, grid.
+  '' Header: digit 1 = part being edited (1 name, 2 coordinates), digits 4-5 = character or field.
+
+  if strsize(src) < 51
     return
-  text(24, 92, p + 6, 16, 3, 4)
-  text(24, 136, p + 22, 12, 3, 4)
-  text(24, 180, p + 37, 12, 3, 4)
-  text(312, 180, string("GS:"), 3, 3, 4)
-  text(366, 180, p + 51, 6, 3, 4)
+  p := @posbuf
+  bytemove(p, src, 60)
+  byte[p][60] := 0
+  f := dec2(p + 4)
+  if (byte[p][1] == "0") and blink                             ' choosing a slot: its number blinks
+    byte[p][9] := " "
+
+  if (byte[p][1] == "2") and blink and (f >= 1) and (f <= 8)   ' N/S deg min 1/100, E/W deg min 1/100
+    n := lookup(f : 22, 24, 28, 31, 37, 38, 42, 45)
+    bytefill(p + n, " ", lookup(f : 1, 3, 2, 2, 1, 3, 2, 2))
+
+  text(24, 88, p + 6, 15, 3, 4)
+  text(24, 132, p + 22, 12, 3, 4)
+  text(24, 176, p + 37, 12, 3, 4)
+  if byte[p][21] == G_RIGHT
+    glyph(4, 132, G_RIGHT, 3, 4)
+  if byte[p][36] == G_RIGHT
+    glyph(4, 176, G_RIGHT, 3, 4)
+  text(312, 176, string("GS:"), 3, 3, 4)
+  text(366, 176, p + 51, 6, 3, 4)
+  if byte[p][1] == "1"
+    cursor(24 + (5 + f) * 18, 88 + 31, 18, blink)
+
+
+pri use_key()
+
+  '' Position browsing: USE picks the position to send (the head's MR key).
+
+  using := true
+  fill(2, EDIT_Y, 76, EDIT_H)
+  text(22, EDIT_Y + 14, string("USE"), 3, 2, 2)
 
 
 pri draw_detail() | x
@@ -550,12 +637,15 @@ pri draw_detail() | x
   text(x + 18, 32, field(1), 9, 3, 3)
   text(252, 32, field(2), 5, 3, 3)
   text(356, 32, field(11), 9, 2, 3)
-  text(16, 76, field(7), 11, 3, 4)
-  text(16, 118, field(8), 11, 3, 4)
-  text(252, 80, field(5), 6, 3, 3)
-  text(252, 122, field(4), 6, 3, 3)
-  text(384, 122, field(10), 3, 3, 3)                           ' bearing
-  glyph(438, 122, G_DEG, 3, 3)
+  icon(18, 88, field(3), 2)
+  if byte[field(3)] and byte[field(3)][1]
+    glyph(4, 72, byte[field(3)][2], 2, 2)                      ' overlay letter, upper left
+  text(66, 76, field(7), 11, 3, 4)
+  text(66, 118, field(8), 11, 3, 4)
+  text(282, 80, field(5), 6, 3, 3)
+  text(282, 122, field(4), 6, 3, 3)
+  text(402, 122, field(10), 3, 3, 3)                           ' bearing
+  glyph(456, 122, G_DEG, 3, 3)
   text(16, 166, field(12), 30, 2, 3)                           ' PHG or course/speed
   text(16, 202, field(9), 30, 2, 3)                            ' comment
 
@@ -666,6 +756,8 @@ pub touch_key(x, y) : k | row
   if y >= SOFT_Y
     k := x / 80
     return label_len(p_soft + k * 6) ? $87 + k : 0
+  if using and (y >= EDIT_Y) and (x < 80)
+    return $84
   if editing and (y >= EDIT_Y) and (x < 320)
     return lookupz(x / 80 : $85, $83, $84, $8D)
   if extra and (y < 32) and (x < 80)
@@ -752,6 +844,24 @@ pri glyph(x, y, c, sx, sy) | p, r, bits, i, a, v
       a += ROW_BYTES
 
 
+pri icon(x, y, p_code, s) | i, r, c, bits
+
+  '' Station icon p_code = "00".."0I", each dot s x s.  Unknown codes draw nothing.
+
+  if byte[p_code][0] <> "0"
+    return
+  c := byte[p_code][1]
+  case c
+    "0".."9" : i := c - "0"
+    "A".."I" : i := c - "A" + 10
+    other    : return
+  repeat r from 0 to 15
+    bits := icons[i * 16 + r]
+    repeat c from 0 to 16
+      if (bits >> (16 - c)) & 1
+        fill(x + c * s, y + r * s, s, s)
+
+
 pri fill(x, y, wid, hgt) | a, m0, m1, n
 
   a := @fb + y * ROW_BYTES + (x >> 3)
@@ -801,6 +911,7 @@ k_msg     byte  "BACK  DEL   ", G_UP, "     ", G_DOWN, "     MSG         "
 k_popup   byte  "ESC                           DETAIL"
 k_menu    byte  "ESC   BACK  ", G_UP, "     ", G_DOWN, "           OK    "
 k_text    byte  "BACK  DEL   ", G_ARR_L, "     ", G_ARR_R, "     INS   OK    "
+k_digits  byte  "BACK        ", G_ARR_L, "     ", G_ARR_R, "           OK    "
 k_detail  byte  "BACK  DEL   ", G_UP, "     ", G_DOWN, "     MSG   DATE  "
 k_list    byte  "ESC   DEL   ", G_UP, "     ", G_DOWN, "     MSG   OK    "
 
@@ -925,6 +1036,48 @@ names
           byte  "403", "TONE FREQUENCY", 0
           byte  "404", "SKY COMMAND", 0
           byte  0, 0
+
+dat { APRS station icons, 17 x 16, bit 16 = leftmost; copied dot for dot from the real head }
+
+icons
+          long  $00000,$00000,$00000,$0C7C6,$0E38E,$0638C,$0711C,$0711C  ' 00 Kenwood
+          long  $03398,$03BB8,$01FF0,$01EF0,$01C70,$00C60,$00820,$00000
+          long  $00000,$00010,$00010,$00010,$00038,$00010,$00110,$00390  ' 01 house
+          long  $007D0,$00FF0,$01FF0,$03FF8,$07FFC,$0BFFA,$03FF8,$03FF8
+          long  $00000,$00000,$00000,$00000,$00000,$00000,$00000,$00100  ' 02 tent
+          long  $00280,$006C0,$00EE0,$01EF0,$03E78,$07EBC,$07EDC,$07EEC
+          long  $00000,$00000,$00000,$00100,$00180,$00140,$00320,$00510  ' 03 sailboat
+          long  $00908,$01104,$02102,$041FF,$08100,$03FFF,$01FFF,$00FFF
+          long  $03838,$02448,$01450,$0FFFE,$10001,$13FF9,$14E75,$15085  ' 04 SSTV
+          long  $14C65,$14215,$15CE5,$13FF9,$10001,$0FFFE,$03018,$02008
+          long  $00000,$00000,$00000,$00080,$001C0,$001C0,$001C0,$01FFC  ' 05 aircraft
+          long  $03FFE,$07FFF,$07F7F,$00140,$00140,$00140,$00770,$007F0
+          long  $00000,$00000,$00000,$00000,$00000,$00000,$00200,$00100  ' 06 power boat
+          long  $00080,$03FC0,$02020,$02010,$02008,$1FFFE,$1FFFC,$1FFF8
+          long  $00000,$00000,$00000,$00000,$00000,$00000,$00000,$00000  ' 07 car
+          long  $00FE0,$01110,$02108,$0FFFE,$0FFFE,$1FFFE,$08844,$07038
+          long  $00000,$00000,$00C00,$01200,$00C00,$00E00,$00DE0,$0ECA0  ' 08 motorcycle
+          long  $07FE0,$07D3C,$0CE22,$1FC61,$10561,$10441,$08822,$0701C
+          long  $00000,$00000,$00000,$00000,$00000,$00000,$00000,$00000  ' 09 jeep
+          long  $0FE00,$08100,$08080,$0FFFE,$0FFFE,$1FFFE,$08844,$07038
+          long  $00000,$00000,$00000,$00000,$00000,$00000,$00000,$00000  ' 0A recreational vehicle
+          long  $00000,$1FFE0,$12490,$12488,$1FCFC,$1FCFE,$1FFFC,$03018
+          long  $00000,$00000,$00000,$00000,$00000,$00000,$00000,$00000  ' 0B pickup
+          long  $001E0,$00110,$00108,$0FFFE,$0FFFE,$1FFFE,$08844,$07038
+          long  $00000,$00000,$00000,$00000,$00000,$00000,$00000,$00000  ' 0C van
+          long  $0FFF0,$0C448,$0C444,$0FFFE,$0FFFE,$1FFFE,$08844,$07038
+          long  $00000,$00000,$00000,$00000,$00000,$00000,$00000,$00000  ' 0D truck
+          long  $00000,$1FFDC,$00012,$1FFD1,$1FFD1,$1FFFF,$1224A,$0C184
+          long  $00000,$00000,$00000,$00000,$00000,$00040,$000E0,$01FFF  ' 0E digipeater star
+          long  $00FFE,$007FC,$003F8,$007FC,$00FFE,$01FFF,$000E0,$00040
+          long  $00000,$00000,$00000,$00040,$000E0,$001F0,$003F8,$0071C  ' 0F gateway diamond
+          long  $00EEE,$01EFF,$00ECE,$006EC,$00318,$001F0,$000E0,$00040
+          long  $00000,$00000,$00000,$00000,$00000,$01FF0,$0600C,$08002  ' 0G WX
+          long  $0A28A,$12251,$12A21,$12A51,$0948A,$08002,$0600C,$01FF0
+          long  $00000,$00000,$00060,$00090,$00090,$007E2,$00CB6,$0193C  ' 0H runner
+          long  $00148,$02380,$076C0,$01C60,$00830,$00060,$000C0,$00040
+          long  $00000,$00000,$00000,$00000,$00000,$00000,$00000,$00000  ' 0I triangle
+          long  $00100,$00380,$007C0,$00FE0,$01FF0,$03FF8,$07FFC,$0FFFE
 
 dat { font: 8 rows per character, bit 5 = leftmost pixel }
 

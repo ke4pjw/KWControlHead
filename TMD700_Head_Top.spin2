@@ -15,6 +15,8 @@
 ''     UP | DN           tune one click    KNOB hh hh  control $C0..$C3, level
 ''     DUMP              send the drawn screen as FB lines (row, 120 hex digits; blank rows
 ''                       skipped), then "FB END <lines>"
+''     SHOW <frame>      send a deck frame (tag + text) to the real head and to our screen;
+''                       display only, until the deck next sends that tag
 ''     TAP xxx yyy       act as if the display were touched at x,y (decimal)
 ''   Each command is answered with "CMD <text> -> ok / FAILED / rejected".
 ''
@@ -29,7 +31,7 @@ con
 
   GAP_MS   = 500                                               ' idle gap (ms) that inserts a divider
   LINE_MAX = 640
-  CMD_MAX  = 16
+  CMD_MAX  = 60
 
   LCD_ON   = FALSE                                             ' TRUE once the ILI9486 board is wired (pins: see driver)
   INK      = lcd.BLACK                                         ' display colours: dark on amber, like the radio
@@ -58,6 +60,7 @@ var
   long  n_idle
   long  shown[scr.FB_BYTES / 4]                                ' what the LCD currently shows
   long  powered
+  long  shown_test                                             ' redraw after a SHOW command
 
 
 pub main() | p, alive, dirty, blink, t_blink
@@ -78,6 +81,8 @@ pub main() | p, alive, dirty, blink, t_blink
   alive := getct()
   repeat
     check_cmd()
+    dirty |= shown_test
+    shown_test := false
     if p := mitm.next_frame()
       dirty |= take_frame(p)
       show_frame(p)
@@ -214,6 +219,10 @@ pri run_cmd() | ok, a, b
     ok := mitm.tune(1)
   elseif strcomp(@cmd, string("DN"))
     ok := mitm.tune(-1)
+  elseif (cmdlen >= 6) and prefix(string("SHOW "))           ' display test: real head and our screen
+    ok := mitm.inject_head(cmd[5], @cmd + 6, cmdlen - 6)
+    scr.feed(@cmd + 5, cmdlen - 5)
+    shown_test := true
   elseif (cmdlen == 11) and prefix(string("TAP ")) and ((a := dec3(4)) >= 0) and ((b := dec3(8)) >= 0)
     a := scr.touch_key(a, b)
     term.fstr1(string("TAP key %d\r\n"), a)

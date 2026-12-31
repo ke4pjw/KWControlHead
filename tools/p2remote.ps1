@@ -43,7 +43,7 @@ try {
     $s = $p.ReadExisting(); if ($s) { $out.Write($s) }
     $lines = @(Get-Content $Inbox -ErrorAction SilentlyContinue)
     while ($done -lt $lines.Count) {
-      $c = $lines[$done].Trim(); $done++
+      $c = $lines[$done]; $done++
       if ($c -eq 'QUIT') { $out.WriteLine('HOST quit'); return }
       $p.Write($c + "`r")
     }
