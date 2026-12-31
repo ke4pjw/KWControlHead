@@ -48,6 +48,7 @@ con { internal }
   G_RIGHT = $06                                                ' glyph codes used by the deck
   G_PAGE  = $07
   G_FROM  = $08
+  G_INCH  = $0B                                                ' closing double quote (rainfall)
   G_LEFT  = $0F
   G_DASH  = $14
   G_UP    = $18                                                ' our own
@@ -62,6 +63,9 @@ con { internal }
   SIDE_DY = 64
   SOFT_Y  = 274                                                ' bottom key boxes, 80 px apart
   SOFT_H  = 44
+  SOFT_TOP = 244                                               ' bottom keys also take touches from here down
+  FREQ_TOP = 104                                               ' touching the frequency selects that band
+  FREQ_BOT = 200
   EDIT_Y  = 222                                                ' text editor keys
   EDIT_H  = 44
   FIVE_X  = 400 - 80                                           ' list jump keys, top right
@@ -678,10 +682,83 @@ pri draw_detail() | x
   text(66, 118, field(8), 11, 3, 4)
   text(282, 80, field(5), 6, 3, 3)
   text(282, 122, field(4), 6, 3, 3)
+  compass(414, 66, byte[field(6)][0], 3)                       ' direction, above the bearing
   text(402, 122, field(10), 3, 3, 3)                           ' bearing
   glyph(456, 122, G_DEG, 3, 3)
   text(16, 166, field(12), 30, 2, 3)                           ' PHG or course/speed
   text(16, 202, field(9), 30, 2, 3)                            ' comment
+
+
+pri compass(x, y, code, s) | r, c, bits, n, u, v, on
+
+  '' Direction to the station, as the head draws it: a dial of 15 x 15 dots, each s x s, and a
+  '' pointer in 45 degree steps.  code "1" = north, clockwise to "8" = north-west; "0" = no pointer.
+
+  if (code < "0") or (code > "8")
+    return
+  n := code - "1"                                             ' -1 = none; bit 0 = diagonal
+  repeat r from 0 to 14
+    repeat c from 0 to 14
+      on := (dial[r] >> (14 - c)) & 1
+      if n >= 0
+        case n >> 1                                            ' turn back to the north / north-east drawing
+          0 : u, v := c, r
+          1 : u, v := r, 14 - c
+          2 : u, v := 14 - c, 14 - r
+          3 : u, v := 14 - r, c
+        bits := (n & 1) ? point_ne[v] : point_n[v]
+        on |= (bits >> (14 - u)) & 1
+      if on
+        fill(x + c * s, y + r * s, s, s)
+
+
+dat { compass }
+
+dial     word    %000001111100000
+         word    %000110010011000
+         word    %001000000000100
+         word    %010000000000010
+         word    %010000000000010
+         word    %100000000000001
+         word    %100000000000001
+         word    %110000000000011
+         word    %100000000000001
+         word    %100000000000001
+         word    %010000000000010
+         word    %010000000000010
+         word    %001000000000100
+         word    %000110010011000
+         word    %000001111100000
+point_n  word    %000000000000000
+         word    %000000000000000
+         word    %000000000000000
+         word    %000000010000000
+         word    %000000111000000
+         word    %000001111100000
+         word    %000011111110000
+         word    %000000010000000
+         word    %000000010000000
+         word    %000000010000000
+         word    %000000010000000
+         word    %000000010000000
+         word    %000000000000000
+         word    %000000000000000
+         word    %000000000000000
+point_ne word    %000000000000000
+         word    %000000000000000
+         word    %000000000000000
+         word    %000000000000000
+         word    %000000111110000
+         word    %000000011110000
+         word    %000000001110000
+         word    %000000010110000
+         word    %000000100010000
+         word    %000001000000000
+         word    %000010000000000
+         word    %000000000000000
+         word    %000000000000000
+         word    %000000000000000
+         word    %000000000000000
 
 
 pri field(i) : p
@@ -805,7 +882,7 @@ pub touch_key(x, y) : k | row
 
   if (x < 0) or (x >= W) or (y < 0) or (y >= H)
     return 0
-  if y >= SOFT_Y
+  if y >= ((editing or using) ? SOFT_Y - 4 : SOFT_TOP)
     k := x / 80
     return label_len(p_soft + k * 6) ? $87 + k : 0
   if using and (y >= EDIT_Y) and (x < 80)
@@ -827,8 +904,8 @@ pub touch_key(x, y) : k | row
       k := lookupz(row : $85, $83, $84)                        ' CALL, VFO, MR
   if byte[tag("0")] <> "1"
     return (k == KEY_PWR) ? k : 0
-  if (k == 0) and (y >= SIDE_Y) and (x >= BAND_AX) and (x < W - SIDE_W)
-    k := (x < BAND_BX) ? $8D : $8E                             ' tap a band to select it
+  if (k == 0) and (y >= FREQ_TOP) and (y < FREQ_BOT) and (x >= BAND_AX) and (x < W - SIDE_W)
+    k := (x < BAND_BX) ? $8D : $8E                             ' tap a frequency to select its band
 
 
 ' ---- drawing primitives (text is XORed, so it shows inverted on a filled box) ----
@@ -873,6 +950,7 @@ pri glyph(x, y, c, sx, sy) | p, r, bits, i, a, v
     "!".."~"  : p := @font + (c - " ") * 8
     G_RIGHT   : p := @g_tri_r
     G_LEFT    : p := @g_tri_l
+    G_INCH    : p := @g_inch_
     G_PAGE    : p := @g_page_
     G_FROM    : p := @g_from_
     $7F..$FF  : p := @font_x + (c - $7F) * 8
@@ -1156,6 +1234,7 @@ g_tri_r   byte  $00,$08,$0C,$0E,$0C,$08,$00,$00
 g_tri_l   byte  $00,$08,$18,$38,$18,$08,$00,$00
 g_page_   byte  $38,$2C,$2E,$22,$22,$22,$3E,$00
 g_from_   byte  $00,$08,$10,$3E,$10,$08,$00,$00
+g_inch_   byte    %011011, %001001, %010010, 0, 0, 0, 0, 0
 g_low     byte  $00,$00,$00,$00,$00,$22,$3E,$00
 g_up_     byte  $00,$08,$1C,$2A,$08,$08,$00,$00
 g_dn_     byte  $00,$08,$08,$2A,$1C,$08,$00,$00

@@ -63,7 +63,7 @@ var
   long  n_idle
   long  shown[scr.FB_BYTES / 4]                                ' what the LCD currently shows
   long  powered
-  long  t_state, t_down, t_last, t_key                         ' touch: 0 idle, 1 settling, 2 key held, 3 done
+  long  t_state, t_down, t_last, t_key, t_x, t_y                         ' touch: 0 idle, 1 settling, 2 key held, 3 done
   long  shown_test                                             ' redraw after a SHOW command
 
 
@@ -159,6 +159,8 @@ pri check_touch() | now, x, y
       1 : if (now - t_down) >= SETTLE_MS
             x, y := lcd.Get_TS_XY()
             t_key := scr.touch_key(x, y)
+            t_x := x
+            t_y := y
             t_state := 2
       2 : if (now - t_down) >= HOLD_MS and t_key and (t_key <> scr.KEY_PWR)
             touch_press(t_key | $10)
@@ -166,13 +168,15 @@ pri check_touch() | now, x, y
   elseif t_state and ((now - t_last) >= LIFT_MS)
     if (t_state == 2) and t_key
       touch_press(t_key)
+    elseif t_state == 2
+      term.fstr2(string("TOUCH at %d,%d: nothing there\r\n"), t_x, t_y)
     t_state := 0
 
 
 pri touch_press(k) | ok
 
   ok := press(k)
-  term.fstr2(string("TOUCH key %x -> %s\r\n"), k, ok ? string("ok") : string("FAILED"))
+  term.fstr4(string("TOUCH key %x at %d,%d -> %s\r\n"), k, t_x, t_y, ok ? string("ok") : string("FAILED"))
 
 
 pri press(k) : ok
