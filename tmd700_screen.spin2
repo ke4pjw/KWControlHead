@@ -68,6 +68,8 @@ con { internal }
   LONG_Y  = 72                                                 ' long text: first line, line pitch
   LONG_DY = 37
 
+  #0, LB_CALL, LB_VFO, LB_MR, LB_PM, LB_MNU, LB_CIN, LB_MV, LB_MIN, LB_PIN, LB_ABC, LB_TNC, LB_DX, LB_CHAR, LB_AA, LB_USE, LB_UP5, LB_DN5, LB_PWR
+
   BAND_AX = 62                                                 ' band areas, 180 px each
   BAND_BX = 242
 
@@ -199,7 +201,7 @@ pub draw(blink) | s
 
   if byte[tag("0")] <> "1"                                     ' radio off: only the power key
     sides := true
-    side_key(1, 0, @s_pwr)
+    side_key(1, 0, LB_PWR)
     return
 
   s := byte[tag("2")]
@@ -300,14 +302,14 @@ pri main_keys(m)
 
   case m
     "1"      : p_soft := @k_func                               ' [F]
-               side_key(0, 0, @s_cin)
-               side_key(0, 1, @s_mtov)
-               side_key(0, 2, @s_min)
-               side_key(1, 1, @s_pin)
-               side_key(1, 2, @s_abc)
+               side_key(0, 0, LB_CIN)
+               side_key(0, 1, LB_MV)
+               side_key(0, 2, LB_MIN)
+               side_key(1, 1, LB_PIN)
+               side_key(1, 2, LB_ABC)
     "2"      : p_soft := @k_func2                              ' [F] held 1 s
-               side_key(0, 2, @s_tnc)
-               side_key(1, 2, @s_dx)
+               side_key(0, 2, LB_TNC)
+               side_key(1, 2, LB_DX)
     "5"      : p_soft := @k_select                             ' step, dimmer
                return
     "6"      : p_soft := @k_tone                               ' tone / CTCSS / DCS choice
@@ -318,12 +320,12 @@ pri main_keys(m)
                text(216, SOFT_Y + 14, string("LOCK"), 4, 2, 2)
                return
     other    : p_soft := @k_main
-               side_key(0, 0, @s_call)
-               side_key(0, 1, @s_vfo)
-               side_key(0, 2, @s_mr)
-               side_key(1, 1, @s_pm)
-               side_key(1, 2, @s_mnu)
-  side_key(1, 0, @s_pwr)
+               side_key(0, 0, LB_CALL)
+               side_key(0, 1, LB_VFO)
+               side_key(0, 2, LB_MR)
+               side_key(1, 1, LB_PM)
+               side_key(1, 2, LB_MNU)
+  side_key(1, 0, LB_PWR)
   sides := true
 
 
@@ -501,8 +503,8 @@ pri editor_keys() | i
   repeat i from 0 to 3
     fill(i * 80 + 2, EDIT_Y, 76, EDIT_H)
   text(22, EDIT_Y + 14, string("ABC"), 3, 2, 2)
-  text(96, EDIT_Y + 14, string("CHAR"), 4, 2, 2)
-  text(182, EDIT_Y + 14, string("A/a"), 3, 2, 2)
+  key_label(93, EDIT_Y + 7, LB_CHAR, 3)
+  key_label(173, EDIT_Y + 7, LB_AA, 3)
   text(262, EDIT_Y + 14, string("CLR"), 3, 2, 2)
 
 
@@ -633,7 +635,7 @@ pri use_key()
 
   using := true
   fill(2, EDIT_Y, 76, EDIT_H)
-  text(22, EDIT_Y + 14, string("USE"), 3, 2, 2)
+  key_label(13, EDIT_Y + 7, LB_USE, 3)
 
 
 pri draw_detail() | x
@@ -694,15 +696,10 @@ pri five_keys()
   '' List side keys: jump five entries (the head's CALL and VFO positions).
 
   fives := true
-  boxed_key(FIVE_X, G_UP)
-  boxed_key(FIVE_X + 80, G_DOWN)
-
-
-pri boxed_key(x, arrow)
-
-  fill(x, 2, 72, 24)
-  glyph(x + 24, 6, "5", 2, 2)
-  glyph(x + 36, 6, arrow, 2, 2)
+  fill(FIVE_X, 2, 72, 24)
+  key_label(FIVE_X + 23, 4, LB_UP5, 2)
+  fill(FIVE_X + 80, 2, 72, 24)
+  key_label(FIVE_X + 103, 4, LB_DN5, 2)
 
 
 pri draw_lines(p, hl) | i
@@ -747,12 +744,35 @@ pri label_len(p) : n | i
       n := i + 1
 
 
-pri side_key(right, row, p_str) | x, n
+pri side_key(right, row, label) | x
 
   x := right ? W - SIDE_W : 0
-  n := strsize(p_str)
   fill(x, SIDE_Y + row * SIDE_DY, SIDE_W, SIDE_H)
-  text(x + SIDE_W / 2 - n * 6, SIDE_Y + row * SIDE_DY + SIDE_H / 2 - 8, p_str, n, 2, 2)
+  key_label(x + 2, SIDE_Y + row * SIDE_DY + 13, label, 3)
+
+
+pri key_label(x, y, label, s) | r, c, bits
+
+  '' Draw one of the head's own labels (LB_...) inverted on a filled key, each dot s x s.
+
+  repeat r from 0 to 9
+    bits := labels[label * 10 + r]
+    repeat c from 0 to 17
+      if (bits >> (17 - c)) & 1
+        invert(x + c * s, y + r * s, s)
+
+
+pri invert(x, y, s) | a, m
+
+  '' XOR one s x s block (s <= 8).
+
+  a := @fb + y * ROW_BYTES + (x >> 3)
+  m := ((1 << s) - 1) << (16 - s - (x & 7))
+  repeat s
+    byte[a][0] ^= m >> 8
+    if m & $FF
+      byte[a][1] ^= m
+    a += ROW_BYTES
 
 
 pub touch_key(x, y) : k | row
@@ -819,8 +839,9 @@ pri glyph(x, y, c, sx, sy) | p, r, bits, i, a, v
     if (c > " ") and (c <= "~")
       raster(x, y, @font_l + (c - " ") * 12, 12, CW, sy * 8 / 12)
       return
-    if c == G_RIGHT
-      raster(x, y, @l_right, 12, CW, sy * 8 / 12)
+    p := lookdown(c : G_RIGHT, G_LEFT, G_DEG, G_DASH)          ' order of l_right, l_left, l_deg, l_dash
+    if p
+      raster(x, y, @l_right + (p - 1) * 12, 12, CW, sy * 8 / 12)
       return
 
   case c
@@ -830,13 +851,12 @@ pri glyph(x, y, c, sx, sy) | p, r, bits, i, a, v
     G_LEFT    : p := @g_tri_l
     G_PAGE    : p := @g_page_
     G_FROM    : p := @g_from_
-    $FF       : p := @font + ("y" - " ") * 8
+    $7F..$FF  : p := @font_x + (c - $7F) * 8
     G_DASH    : p := @g_low
     G_UP      : p := @g_up_
     G_DOWN    : p := @g_dn_
     G_ARR_R   : p := @g_ar_r
     G_ARR_L   : p := @g_ar_l
-    G_DEG     : p := @g_deg_
     other     : return
   if (x < 0) or (x + 6 * sx > W) or (y < 0) or (y + 8 * sy > H)
     return
@@ -959,19 +979,6 @@ k_table   byte  "       TONE  REV   LOW   MUTE  CTRL  ", 0          ' 1-1-5: 38 
           byte  "[F]    T.SEL SHIFT STEP  VISUALDIM   ", 0
           byte  "[F](1s)LIST  P.MON BCON  MSG   POS   ", 0
 
-s_pwr     byte  "PWR", 0
-s_call    byte  "CALL", 0
-s_vfo     byte  "VFO", 0
-s_mr      byte  "MR", 0
-s_pm      byte  "PM", 0
-s_mnu     byte  "MNU", 0
-s_cin     byte  "C.IN", 0
-s_mtov    byte  "M", G_RIGHT, "V", 0
-s_min     byte  "M.IN", 0
-s_pin     byte  "P.IN", 0
-s_abc     byte  "ABC", 0
-s_tnc     byte  "TNC", 0
-s_dx      byte  "DX", 0
 
 dat { menu names exactly as the head shows them; key = group, category, item }
 
@@ -1121,16 +1128,15 @@ icons
 
 dat { font: 8 rows per character, bit 5 = leftmost pixel }
 
-g_tri_r   byte  $20,$30,$38,$3C,$38,$30,$20,$00
-g_tri_l   byte  $02,$06,$0E,$1E,$0E,$06,$02,$00
-g_page_   byte  $1C,$16,$1E,$12,$12,$12,$1E,$00
-g_from_   byte  $00,$04,$0C,$1E,$0C,$04,$00,$00
-g_low     byte  $00,$00,$00,$00,$00,$00,$1E,$00
-g_up_     byte  $08,$1C,$2A,$08,$08,$08,$08,$00
-g_dn_     byte  $08,$08,$08,$08,$2A,$1C,$08,$00
+g_tri_r   byte  $00,$08,$0C,$0E,$0C,$08,$00,$00
+g_tri_l   byte  $00,$08,$18,$38,$18,$08,$00,$00
+g_page_   byte  $38,$2C,$2E,$22,$22,$22,$3E,$00
+g_from_   byte  $00,$08,$10,$3E,$10,$08,$00,$00
+g_low     byte  $00,$00,$00,$00,$00,$22,$3E,$00
+g_up_     byte  $00,$08,$1C,$2A,$08,$08,$00,$00
+g_dn_     byte  $00,$08,$08,$2A,$1C,$08,$00,$00
 g_ar_r    byte  $00,$08,$04,$3E,$04,$08,$00,$00
 g_ar_l    byte  $00,$08,$10,$3E,$10,$08,$00,$00
-g_deg_    byte  $0C,$12,$12,$0C,$00,$00,$00,$00
 
 font
           byte  $00,$00,$00,$00,$00,$00,$00,$00   '  
@@ -1329,6 +1335,9 @@ font_l
           byte  $20,$74,$DC,$08,$00,$00,$00,$00,$00,$00,$00,$00   ' ~
 
 l_right   byte  $00,$00,$20,$30,$38,$3C,$3E,$3C,$38,$30,$20,$00
+l_left    byte  $00,$00,$04,$0C,$1C,$3C,$7C,$3C,$1C,$0C,$04,$00
+l_deg     byte  $60,$90,$90,$60,$00,$00,$00,$00,$00,$00,$00,$00
+l_dash    byte  $00,$00,$00,$00,$00,$00,$00,$00,$00,$C3,$FF,$FF
 
 dat { short frequency digits: 8 x 10, for a band without PTT or control }
 
@@ -1343,3 +1352,158 @@ font_s
           byte  $FF,$FF,$03,$06,$0C,$18,$18,$18,$18,$18   ' 7
           byte  $7E,$FF,$C3,$C3,$7E,$FF,$C3,$C3,$FF,$7E   ' 8
           byte  $7E,$FF,$C3,$C3,$FF,$7F,$03,$06,$3C,$38   ' 9
+
+dat { small font, codes $7F..$FF: accented letters and katakana }
+
+font_x
+          byte  $00,$20,$10,$08,$04,$02,$00,$00   ' $7F
+          byte  $10,$08,$1C,$22,$3E,$22,$22,$00   ' $80
+          byte  $04,$08,$1C,$22,$3E,$22,$22,$00   ' $81
+          byte  $08,$14,$1C,$22,$3E,$22,$22,$00   ' $82
+          byte  $02,$14,$1C,$22,$3E,$22,$22,$00   ' $83
+          byte  $14,$00,$1C,$22,$3E,$22,$22,$00   ' $84
+          byte  $1C,$14,$1C,$22,$3E,$22,$22,$00   ' $85
+          byte  $1E,$28,$28,$3E,$28,$28,$2E,$00   ' $86
+          byte  $1C,$22,$20,$22,$1C,$08,$18,$00   ' $87
+          byte  $10,$08,$3E,$20,$3C,$20,$3E,$00   ' $88
+          byte  $04,$08,$3E,$20,$3C,$20,$3E,$00   ' $89
+          byte  $08,$14,$3E,$20,$3C,$20,$3E,$00   ' $8A
+          byte  $14,$00,$3E,$20,$3C,$20,$3E,$00   ' $8B
+          byte  $10,$08,$1C,$08,$08,$08,$1C,$00   ' $8C
+          byte  $04,$08,$1C,$08,$08,$08,$1C,$00   ' $8D
+          byte  $08,$14,$1C,$08,$08,$08,$1C,$00   ' $8E
+          byte  $14,$00,$1C,$08,$08,$08,$1C,$00   ' $8F
+          byte  $1C,$12,$12,$3A,$12,$12,$1C,$00   ' $90
+          byte  $0A,$14,$22,$32,$2A,$26,$22,$00   ' $91
+          byte  $10,$08,$1C,$22,$22,$22,$1C,$00   ' $92
+          byte  $04,$08,$1C,$22,$22,$22,$1C,$00   ' $93
+          byte  $08,$14,$1C,$22,$22,$22,$1C,$00   ' $94
+          byte  $0A,$14,$1C,$22,$22,$22,$1C,$00   ' $95
+          byte  $14,$00,$1C,$22,$22,$22,$1C,$00   ' $96
+          byte  $14,$08,$0C,$10,$08,$04,$18,$00   ' $97
+          byte  $1A,$24,$26,$22,$32,$12,$2C,$00   ' $98
+          byte  $10,$08,$22,$22,$22,$22,$1C,$00   ' $99
+          byte  $04,$08,$22,$22,$22,$22,$1C,$00   ' $9A
+          byte  $08,$14,$22,$22,$22,$22,$1C,$00   ' $9B
+          byte  $14,$00,$22,$22,$22,$22,$1C,$00   ' $9C
+          byte  $04,$08,$02,$14,$08,$08,$08,$00   ' $9D
+          byte  $14,$08,$1C,$20,$1C,$02,$3C,$00   ' $9E
+          byte  $00,$1C,$22,$2C,$22,$22,$2C,$00   ' $9F
+          byte  $1E,$28,$28,$2E,$28,$28,$1E,$00   ' $A0
+          byte  $00,$00,$00,$00,$38,$28,$38,$00   ' $A1
+          byte  $0E,$00,$00,$08,$00,$00,$00,$00   ' $A2
+          byte  $00,$00,$00,$08,$08,$08,$38,$00   ' $A3
+          byte  $00,$00,$00,$00,$10,$08,$04,$00   ' $A4
+          byte  $00,$00,$00,$18,$18,$00,$00,$00   ' $A5
+          byte  $00,$3E,$02,$3E,$02,$04,$08,$00   ' $A6
+          byte  $00,$00,$3E,$02,$0C,$08,$10,$00   ' $A7
+          byte  $00,$00,$04,$08,$18,$28,$08,$00   ' $A8
+          byte  $00,$00,$08,$3E,$22,$02,$1C,$00   ' $A9
+          byte  $00,$00,$00,$3E,$08,$08,$3E,$00   ' $AA
+          byte  $00,$00,$04,$3E,$0C,$14,$24,$00   ' $AB
+          byte  $00,$00,$10,$3E,$12,$14,$10,$00   ' $AC
+          byte  $00,$00,$00,$1C,$04,$04,$3E,$00   ' $AD
+          byte  $00,$00,$3C,$04,$3C,$04,$3C,$00   ' $AE
+          byte  $00,$00,$00,$2A,$2A,$02,$0C,$00   ' $AF
+          byte  $00,$00,$00,$3E,$00,$00,$00,$00   ' $B0
+          byte  $3E,$02,$0A,$0C,$08,$08,$10,$00   ' $B1
+          byte  $02,$04,$08,$18,$28,$08,$08,$00   ' $B2
+          byte  $08,$3E,$22,$22,$02,$04,$08,$00   ' $B3
+          byte  $00,$3E,$08,$08,$08,$08,$3E,$00   ' $B4
+          byte  $04,$3E,$04,$0C,$14,$24,$04,$00   ' $B5
+          byte  $10,$3E,$12,$12,$12,$12,$24,$00   ' $B6
+          byte  $08,$3E,$08,$3E,$08,$08,$08,$00   ' $B7
+          byte  $00,$1E,$12,$22,$02,$04,$18,$00   ' $B8
+          byte  $10,$1E,$24,$04,$04,$04,$08,$00   ' $B9
+          byte  $00,$3E,$02,$02,$02,$02,$3E,$00   ' $BA
+          byte  $14,$3E,$14,$14,$04,$08,$10,$00   ' $BB
+          byte  $00,$30,$02,$32,$02,$04,$38,$00   ' $BC
+          byte  $00,$3E,$02,$04,$08,$14,$22,$00   ' $BD
+          byte  $10,$3E,$12,$14,$10,$10,$0E,$00   ' $BE
+          byte  $00,$22,$22,$12,$02,$04,$18,$00   ' $BF
+          byte  $00,$1E,$12,$2A,$06,$04,$18,$00   ' $C0
+          byte  $04,$38,$08,$3E,$08,$08,$00,$00   ' $C1
+          byte  $00,$2A,$2A,$2A,$02,$04,$08,$00   ' $C2
+          byte  $1C,$00,$3E,$08,$08,$08,$10,$00   ' $C3
+          byte  $10,$10,$10,$18,$14,$10,$00,$00   ' $C4
+          byte  $08,$08,$3E,$08,$08,$10,$20,$00   ' $C5
+          byte  $00,$1C,$00,$00,$00,$00,$3E,$00   ' $C6
+          byte  $00,$3E,$02,$14,$08,$14,$20,$00   ' $C7
+          byte  $08,$3E,$04,$08,$1C,$2A,$08,$00   ' $C8
+          byte  $04,$04,$04,$04,$04,$08,$10,$00   ' $C9
+          byte  $00,$08,$04,$22,$22,$22,$22,$00   ' $CA
+          byte  $20,$20,$3E,$20,$20,$20,$1E,$00   ' $CB
+          byte  $00,$3E,$02,$02,$02,$04,$18,$00   ' $CC
+          byte  $00,$10,$28,$04,$02,$02,$00,$00   ' $CD
+          byte  $08,$3E,$08,$08,$2A,$2A,$08,$00   ' $CE
+          byte  $00,$3E,$02,$02,$14,$08,$04,$00   ' $CF
+          byte  $00,$1C,$00,$1C,$00,$0C,$02,$00   ' $D0
+          byte  $00,$08,$10,$20,$22,$3E,$02,$00   ' $D1
+          byte  $00,$02,$02,$14,$08,$14,$20,$00   ' $D2
+          byte  $00,$3E,$10,$3E,$10,$10,$0E,$00   ' $D3
+          byte  $10,$10,$3E,$12,$14,$10,$10,$00   ' $D4
+          byte  $00,$1C,$04,$04,$04,$04,$3E,$00   ' $D5
+          byte  $00,$3E,$02,$3E,$02,$02,$3E,$00   ' $D6
+          byte  $1C,$00,$3E,$02,$00,$04,$08,$00   ' $D7
+          byte  $24,$24,$24,$04,$04,$08,$10,$00   ' $D8
+          byte  $00,$08,$28,$28,$2A,$2A,$2C,$00   ' $D9
+          byte  $00,$20,$20,$22,$24,$28,$30,$00   ' $DA
+          byte  $00,$3E,$22,$22,$22,$22,$3E,$00   ' $DB
+          byte  $00,$3E,$22,$22,$02,$04,$08,$00   ' $DC
+          byte  $00,$30,$00,$02,$02,$04,$38,$00   ' $DD
+          byte  $08,$24,$10,$00,$00,$00,$00,$00   ' $DE
+          byte  $38,$28,$38,$00,$00,$00,$00,$00   ' $DF
+          byte  $10,$08,$1C,$02,$1E,$22,$1E,$00   ' $E0
+          byte  $04,$08,$1C,$02,$1E,$22,$1E,$00   ' $E1
+          byte  $08,$14,$1C,$02,$1E,$22,$1E,$00   ' $E2
+          byte  $0A,$14,$1C,$02,$1E,$22,$1E,$00   ' $E3
+          byte  $14,$00,$1C,$02,$1E,$22,$1E,$00   ' $E4
+          byte  $1C,$14,$1C,$02,$1E,$22,$1E,$00   ' $E5
+          byte  $00,$00,$34,$0A,$3E,$28,$3E,$00   ' $E6
+          byte  $00,$1C,$20,$22,$1C,$08,$18,$00   ' $E7
+          byte  $10,$08,$1C,$22,$3E,$20,$1C,$00   ' $E8
+          byte  $04,$08,$1C,$22,$3E,$20,$1C,$00   ' $E9
+          byte  $08,$14,$1C,$22,$3E,$20,$1C,$00   ' $EA
+          byte  $14,$00,$1C,$22,$3E,$20,$1C,$00   ' $EB
+          byte  $10,$08,$00,$18,$08,$08,$1C,$00   ' $EC
+          byte  $04,$08,$00,$18,$08,$08,$1C,$00   ' $ED
+          byte  $08,$14,$00,$18,$08,$08,$1C,$00   ' $EE
+          byte  $00,$14,$00,$18,$08,$08,$1C,$00   ' $EF
+          byte  $1A,$04,$0A,$1E,$22,$22,$1C,$00   ' $F0
+          byte  $0A,$14,$00,$2C,$32,$22,$22,$00   ' $F1
+          byte  $10,$08,$00,$1C,$22,$22,$1C,$00   ' $F2
+          byte  $04,$08,$00,$1C,$22,$22,$1C,$00   ' $F3
+          byte  $08,$14,$00,$1C,$22,$22,$1C,$00   ' $F4
+          byte  $0A,$14,$00,$1C,$22,$22,$1C,$00   ' $F5
+          byte  $00,$14,$00,$1C,$22,$22,$1C,$00   ' $F6
+          byte  $00,$00,$14,$2A,$2E,$28,$1E,$00   ' $F7
+          byte  $00,$00,$1A,$24,$2A,$12,$2C,$00   ' $F8
+          byte  $10,$08,$00,$22,$22,$26,$1A,$00   ' $F9
+          byte  $04,$08,$00,$22,$22,$26,$1A,$00   ' $FA
+          byte  $08,$14,$00,$22,$22,$26,$1A,$00   ' $FB
+          byte  $00,$04,$00,$22,$22,$26,$1A,$00   ' $FC
+          byte  $04,$08,$22,$22,$1E,$02,$1C,$00   ' $FD
+          byte  $14,$00,$22,$14,$08,$08,$08,$00   ' $FE
+          byte  $14,$00,$22,$22,$1E,$02,$1C,$00   ' $FF
+
+dat { key labels as on the head: 18 dots x 10 rows, bit 17 = leftmost; order = LB_ constants }
+
+labels
+          long  $00000,$00000,$0CC88,$11288,$11288,$11288,$11E88,$11288,$0D2EE,$00000   ' CALL
+          long  $00000,$00000,$1179C,$11422,$11422,$11722,$11422,$0A422,$0441C,$00000   ' VFO
+          long  $00000,$00000,$044F0,$06C98,$05488,$054F0,$044A0,$04490,$04488,$00000   ' MR
+          long  $00000,$00000,$07888,$044D8,$044A8,$078A8,$04088,$04088,$04088,$00000   ' PM
+          long  $00000,$00000,$11452,$1B452,$15652,$15552,$114D2,$11452,$1144C,$00000   ' MNU
+          long  $00000,$00000,$0E0A2,$100A2,$100B2,$100AA,$100A6,$100A2,$0E4A2,$00000   ' CIN
+          long  $00000,$00000,$11044,$1B444,$15644,$15744,$11644,$11428,$11010,$00000   ' MV
+          long  $00000,$00000,$110A2,$1B0A2,$150B2,$150AA,$110A6,$110A2,$114A2,$00000   ' MIN
+          long  $00000,$00000,$1E0A2,$110A2,$110B2,$1E0AA,$100A6,$100A2,$104A2,$00000   ' PIN
+          long  $00000,$00000,$08618,$14520,$14520,$14620,$1C520,$14520,$1569A,$00000   ' ABC
+          long  $00000,$00000,$1F44E,$04450,$04650,$04550,$044D0,$04450,$0444E,$00000   ' TNC
+          long  $00000,$00000,$07088,$04888,$04450,$04420,$04450,$04888,$07088,$00000   ' DX
+          long  $00000,$00000,$0D4CC,$1152A,$1152A,$11D2C,$11DEA,$1152A,$0D52A,$00000   ' CHAR
+          long  $07040,$08840,$08880,$08880,$0F900,$08938,$08A04,$0023C,$0044C,$0043C   ' Aa
+          long  $00000,$00000,$113BE,$11420,$11420,$1133C,$110A0,$110A0,$0E73E,$00000   ' USE
+          long  $00000,$00000,$1F100,$10380,$1E540,$01100,$01100,$11100,$0E100,$00000   ' UP5
+          long  $00000,$00000,$1F100,$10100,$1E100,$01100,$01540,$11380,$0E100,$00000   ' DN5
+          long  $00000,$00000,$1C45C,$12452,$12452,$1C55C,$10554,$106D2,$10452,$00000   ' PWR (ours: the head prints it on the button)

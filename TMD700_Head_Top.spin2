@@ -16,7 +16,7 @@
 ''     DUMP              send the drawn screen as FB lines (row, 120 hex digits; blank rows
 ''                       skipped), then "FB END <lines>"
 ''     SHOW <frame>      send a deck frame (tag + text) to the real head and to our screen;
-''                       display only, until the deck next sends that tag
+''                       display only, until the deck next sends that tag.  \hh = byte in hex
 ''     TAP xxx yyy       act as if the display were touched at x,y (decimal)
 ''   Each command is answered with "CMD <text> -> ok / FAILED / rejected".
 ''
@@ -31,7 +31,7 @@ con
 
   GAP_MS   = 500                                               ' idle gap (ms) that inserts a divider
   LINE_MAX = 640
-  CMD_MAX  = 60
+  CMD_MAX  = 120
 
   LCD_ON   = FALSE                                             ' TRUE once the ILI9486 board is wired (pins: see driver)
   INK      = lcd.BLACK                                         ' display colours: dark on amber, like the radio
@@ -220,6 +220,7 @@ pri run_cmd() | ok, a, b
   elseif strcomp(@cmd, string("DN"))
     ok := mitm.tune(-1)
   elseif (cmdlen >= 6) and prefix(string("SHOW "))           ' display test: real head and our screen
+    unescape()
     ok := mitm.inject_head(cmd[5], @cmd + 6, cmdlen - 6)
     scr.feed(@cmd + 5, cmdlen - 5)
     shown_test := true
@@ -239,6 +240,21 @@ pri run_cmd() | ok, a, b
     term.fstr1(string("CMD %s -> ok\r\n"), @cmd)
   else
     term.fstr1(string("CMD %s -> FAILED\r\n"), @cmd)
+
+
+pri unescape() | i, n, v
+
+  '' Replace each \hh in the command by that byte (cmdlen shrinks).  0x0D is refused: it ends a frame.
+
+  i := n := 0
+  repeat while i < cmdlen
+    if (cmd[i] == "\") and (i + 2 < cmdlen) and ((v := hex2(i + 1)) >= 0) and (v <> 13)
+      cmd[n++] := v
+      i += 3
+    else
+      cmd[n++] := cmd[i++]
+  cmdlen := n
+  cmd[n] := 0
 
 
 pri prefix(p_str) : yes | i
