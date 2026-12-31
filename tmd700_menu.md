@@ -73,7 +73,7 @@ in the left column (see "Changing a value").
 - 3-4 MY POSITION: name moves to line 1; position name, latitude, longitude and grid square in small type.
 - 1-9-7 RESET opens as an ordinary value screen showing `NO`.
 - 2-8 TX MODE shows `CONFIRMING` while it looks for the VC-H1, then returns. 2-7 stays on the same screen without one.
-- Side keys in the text editor: CALL `0x85` = character set, VFO `0x83` = CHAR (pick a character), MR `0x84` = A/a,
+- Side keys in the text editor (left column; the label at the top left is only an indicator, `0x85` did nothing): VFO `0x83` = CHAR (pick a character), MR `0x84` = A/a,
   MNU `0x82` leaves the menu without saving. CLR is `0x8D` (Vol A press).
 
 ---

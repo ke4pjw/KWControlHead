@@ -67,19 +67,17 @@ con { internal }
   FREQ_TOP = 104                                               ' touching the frequency selects that band
   FREQ_BOT = 200
   SPLASH_MS = 2_200                                            ' power-on greeting, as long as on the head
-  EDIT_Y  = 222                                                ' text editor keys
-  EDIT_H  = 44
-  FIVE_X  = 400 - 80                                           ' list jump keys, top right
   LONG_Y  = 72                                                 ' long text: first line, line pitch
-  LONG_DY = 37
+  LONG_DY = 43
 
-  #0, LB_CALL, LB_VFO, LB_MR, LB_PM, LB_MNU, LB_CIN, LB_MV, LB_MIN, LB_PIN, LB_ABC, LB_TNC, LB_DX, LB_CHAR, LB_AA, LB_USE, LB_UP5, LB_DN5, LB_PWR
+  #0, LB_CALL, LB_VFO, LB_MR, LB_PM, LB_MNU, LB_CIN, LB_MV, LB_MIN, LB_PIN, LB_ABC, LB_TNC, LB_DX, LB_CHAR, LB_AA, LB_USE, LB_UP5, LB_DN5, LB_PWR, LB_NONE
 
   BAND_AX = 62                                                 ' band areas, 180 px each
   BAND_BX = 242
 
-  MX      = 6                                                  ' menu text grid: 18 columns, the first holds the marker
-  CW      = 26
+  TX      = 62                                                 ' text starts here where the left keys may show
+  MX      = 64                                                 ' menu text grid: 18 columns, the first holds the marker
+  CW      = 23
   MY1     = 20
   MY2     = 88
   MY3     = 158
@@ -97,12 +95,11 @@ var
   byte  dx_hl
   byte  msl[NLIST * LLEN]                                      ' message list rows
   byte  ms_hl
-  byte  sides                                                  ' side keys / bands currently touchable
-  byte  fives                                                  ' list jump keys touchable
-  byte  extra                                                  ' seventh key touchable
-  byte  using                                                  ' USE key touchable
-  byte  editing                                                ' text editor keys touchable
+  byte  sides                                                  ' bands currently touchable
+  byte  lefts, rights                                          ' side keys on screen: bit = row
   long  p_soft                                                 ' current bottom labels (6 x 6 chars)
+  byte  soft[36]                                               ' bottom labels made up by soft_row()
+  long  p_extra                                                ' label of the seventh bottom key, 0 = none
   long  splash, t_splash                                       ' greeting showing, since when
   byte  num[8]
   byte  posbuf[SLOT]
@@ -209,10 +206,9 @@ pub draw(blink) | s
   longfill(@fb, 0, FB_BYTES / 4)
   p_soft := @k_none
   sides := false
-  editing := false
-  fives := false
-  extra := false
-  using := false
+  lefts := 0
+  rights := 0
+  p_extra := 0
 
   if byte[tag("0")] <> "1"                                     ' radio off: only the power key
     sides := true
@@ -233,17 +229,17 @@ pub draw(blink) | s
     "3"   : draw_status()
             draw_list()
     "W"   : draw_status()
-            draw_lines(@mon, 0)
+            draw_lines(4, @mon, 0)
             p_soft := @k_monitor
     "U"   : draw_status()
-            draw_lines(@dxl, dx_hl)
+            draw_lines(TX, @dxl, dx_hl)
             five_keys()
             seventh(string("CLR"))
             p_soft := @k_dx
     "O"   : draw_status()
             draw_message_menu()
     "P"   : draw_status()
-            draw_lines(@msl, ms_hl)
+            draw_lines(4, @msl, ms_hl)
             seventh(string("POS"))
             p_soft := @k_msglist
     "Q"   : draw_status()
@@ -297,8 +293,7 @@ pri draw_status() | p
     if byte[p][0] and ((byte[p][0] <> "0") or (byte[p][1] <> "0"))
       glyph(196, 4, G_PAGE, 2, 2)
       text(208, 4, p, 2, 2, 2)
-  p := byte[tag("2")]
-  text((p == "3" or p == "U") ? 248 : 368, 4, (byte[tag("[")] & 4) ? string("9600") : string("1200"), 4, 2, 2)
+  text(368, 4, (byte[tag("[")] & 4) ? string("9600") : string("1200"), 4, 2, 2)
 
 
 pri tnc_on() : yes
@@ -336,13 +331,13 @@ pri main_keys(m)
   '' Labels for the display mode in tag 4.  Selection modes have no side keys.
 
   case m
-    "1"      : p_soft := @k_func                               ' [F]
+    "1"      : soft_row(1)                                     ' [F]
                side_key(0, 0, LB_CIN)
                side_key(0, 1, LB_MV)
                side_key(0, 2, LB_MIN)
                side_key(1, 1, LB_PIN)
                side_key(1, 2, LB_ABC)
-    "2"      : p_soft := @k_func2                              ' [F] held 1 s
+    "2"      : soft_row(2)                                     ' [F] held 1 s
                side_key(0, 2, LB_TNC)
                side_key(1, 2, LB_DX)
     "5"      : p_soft := @k_select                             ' step, dimmer
@@ -354,7 +349,7 @@ pri main_keys(m)
     "9", "E" : p_soft := @k_lock                               ' locked: F stays usable for unlocking
                text(216, SOFT_Y + 14, string("LOCK"), 4, 2, 2)
                return
-    other    : p_soft := @k_main
+    other    : soft_row(0)
                side_key(0, 0, LB_CALL)
                side_key(0, 1, LB_VFO)
                side_key(0, 2, LB_MR)
@@ -362,6 +357,23 @@ pri main_keys(m)
                side_key(1, 2, LB_MNU)
   side_key(1, 0, LB_PWR)
   sides := true
+
+
+pri soft_row(r)
+
+  '' Bottom keys for plain (0), [F] (1) and [F] held (2).  KEY FUNC (menu 1-1-5) rotates the rows.
+
+  bytemove(@soft, @k_main + r * 36, 6)
+  bytemove(@soft + 6, @k_main + ((r + key_mode(byte[tag("k")])) // 3) * 36 + 6, 30)
+  p_soft := @soft
+
+
+pri key_mode(c) : m
+
+  '' 0..2 for MODE1..3.  The deck was seen to send "/" at some starts in MODE2 or 3: shown as MODE1.
+
+  if (c >= "0") and (c <= "2")
+    m := c - "0"
 
 
 pri draw_notice(blink) | i, x, y, p
@@ -490,10 +502,13 @@ pri draw_menu(blink) | b, c, group, focus, x
 
   if focus == 5                                                ' multi-function key table
     heading(MY1, menu_name(group, byte[b][2], byte[b][3]), true)
-    x := 0
-    repeat 3
-      text(20, 100 + x * 36, @k_table + x * 38, 37, 2, 3)
-      x++
+    x := key_mode(byte[b][5])
+    ifnot blink
+      text(MX + 13 * CW, 74, string("MODE"), 4, 3, 3)
+      glyph(MX + 13 * CW + 72, 74, "1" + x, 3, 3)
+    repeat c from 0 to 2                                       ' the three rows of keys rotate with the mode
+      text(20, 116 + c * 36, @k_table + c * 38, 7, 2, 3)
+      text(104, 116 + c * 36, @k_table + ((c + x) // 3) * 38 + 7, 30, 2, 3)
     return
 
   if byte[tag("p")]                                            ' position
@@ -533,10 +548,7 @@ pri draw_menu(blink) | b, c, group, focus, x
     return
 
   if focus == 4
-    if byte[b][5] == "A"                                       ' digits only
-      p_soft := @k_digits
-    else
-      editor_keys()
+    editor_keys()
   if byte[tag("z")]                                            ' status text, first 18 columns
     text(MX, MY3, tag("z") + 12, 18, 4, 6)
   elseif strsize(c) >= 3
@@ -549,22 +561,47 @@ pri draw_menu(blink) | b, c, group, focus, x
     else
       text(MX, MY3, c + 3, 18, 4, 6)
       if focus == 4
-        cursor(MX + (dec2(c + 1) - 1) * CW, MY3 + 50, CW, blink)
+        cursor(MX + (dec2(c + 1) - 1) * CW, MY3, 20, 48, blink)
 
 
-pri editor_keys() | i
+pri editor_keys() | b, keys
 
-  '' Text editor: its own bottom keys, plus character set / pick / case (the head's side keys)
-  '' and clear (its Vol A press).
+  '' Text editor: its own bottom keys, CLR (the head's Vol A press) and the left column: characters
+  '' allowed (tag b digit 6), then the keys in tag b digit 7: bit 0 = CHAR, 1 = A/a, 2 = comma.
 
+  b := tag("b")
   p_soft := @k_text
-  editing := true
-  repeat i from 0 to 3
-    fill(i * 80 + 2, EDIT_Y, 76, EDIT_H)
-  text(22, EDIT_Y + 14, string("ABC"), 3, 2, 2)
-  key_label(93, EDIT_Y + 7, LB_CHAR, 3)
-  key_label(173, EDIT_Y + 7, LB_AA, 3)
-  text(262, EDIT_Y + 14, string("CLR"), 3, 2, 2)
+  case byte[b][5]
+    "0" : char_set(string("ABC123"))
+    "1" : char_set(string("abc123"))
+    "4" : char_set(string("!", 34, "#"))
+    "7" : char_set(string("ABC123-,"))
+    "A" : char_set(string("123"))
+          p_soft := @k_digits
+          return
+    "B" : char_set(string("ABC123-"))
+    "C" : char_set(string("ABC123-,*"))
+    "D" : char_set(string("ABC123/!?"))
+  seventh(string("CLR"))
+  keys := byte[b][6] - "0"
+  if keys & 1
+    side_key(0, 1, LB_CHAR)
+  if keys & 2
+    side_key(0, 2, LB_AA)
+  if keys & 4
+    side_key(0, 2, LB_NONE)
+    glyph(20, SIDE_Y + 2 * SIDE_DY + 8, ",", 3, 4)
+
+
+pri char_set(p) | y
+
+  '' Characters the editor takes, three to a line, top left as on the head (not a key).
+
+  y := SIDE_Y + 2
+  repeat while byte[p]
+    text(11, y, p, 3, 2, 2)
+    p += 3 <# strsize(p)
+    y += 19
 
 
 pri heading(y, p_str, marker)
@@ -608,30 +645,30 @@ pri draw_long(p, blink) | i, y, n
   n := strsize(p)
   y := LONG_Y
   i := 3                                                       ' skip the header characters
-  repeat while (i < n) and (y < EDIT_Y - 32)
-    text(12, y, p + i, 25 <# (n - i), 3, 4)
+  repeat while (i < n) and (y < SOFT_Y - 36)
+    text(TX, y, p + i, 25 <# (n - i), 5, 4)
     y += LONG_DY
     i += 27
   i := dec2(p + 1) - 1                                         ' cursor column, first line first
-  cursor(12 + (i // 27) * 18, LONG_Y + (i / 27) * LONG_DY + 32, 18, blink)
+  cursor(TX + (i // 27) * 16, LONG_Y + (i / 27) * LONG_DY, 14, 32, blink)
 
 
 pri draw_two_lines(src, focus, blink) | p, n
 
   '' src = header (z: 6 characters, c: 3), then 2 x 18 characters starting in the marker column.
-  '' While choosing a slot (focus 3) its number blinks; while typing, header 1-2 = cursor column.
+  '' While choosing a z slot (focus 3) its number blinks; otherwise header 1-2 = cursor column.
 
   n := (src == tag("z")) ? 6 : 3
   p := @posbuf
   bytemove(p, src, SLOT)
-  if (focus == 3) and blink
-    byte[p][n + ((n == 6) ? 3 : 1)] := " "
+  if (focus == 3) and blink and (n == 6)
+    byte[p][n + 3] := " "
   text(MX, MY2, p + n, 18, 4, 6)
   if strsize(p) > n + 18
     text(MX, MY3 - 8, p + n + 18, 18, 4, 6)
-  if focus == 4
+  if (focus == 4) or (n == 3)
     n := dec2(p + 1) - 1
-    cursor(MX + (n // 18) * CW, (n < 18) ? MY2 + 49 : MY3 + 41, CW, blink)
+    cursor(MX + (n // 18) * CW, (n < 18) ? MY2 : MY3 - 8, 20, 48, blink)
 
 
 pri blank_field(c, g, cat, i) : p | n, k, d, was
@@ -675,26 +712,24 @@ pri draw_position(src, blink) | p, f, n
     n := lookup(f : 22, 24, 28, 31, 37, 38, 42, 45)
     bytefill(p + n, " ", lookup(f : 1, 3, 2, 2, 1, 3, 2, 2))
 
-  text(24, 88, p + 6, 15, 3, 4)
-  text(24, 132, p + 22, 12, 3, 4)
-  text(24, 176, p + 37, 12, 3, 4)
+  text(82, 88, p + 6, 15, 3, 4)
+  text(82, 132, p + 22, 12, 3, 4)
+  text(82, 176, p + 37, 12, 3, 4)
   if byte[p][21] == G_RIGHT
-    glyph(4, 132, G_RIGHT, 3, 4)
+    glyph(TX, 132, G_RIGHT, 3, 4)
   if byte[p][36] == G_RIGHT
-    glyph(4, 176, G_RIGHT, 3, 4)
+    glyph(TX, 176, G_RIGHT, 3, 4)
   text(312, 176, string("GS:"), 3, 3, 4)
   text(366, 176, p + 51, 6, 3, 4)
   if byte[p][1] == "1"
-    cursor(24 + (5 + f) * 18, 88 + 31, 18, blink)
+    cursor(82 + (5 + f) * 18, 88, 16, 32, blink)
 
 
 pri use_key()
 
   '' Position browsing: USE picks the position to send (the head's MR key).
 
-  using := true
-  fill(2, EDIT_Y, 76, EDIT_H)
-  key_label(13, EDIT_Y + 7, LB_USE, 3)
+  side_key(0, 2, LB_USE)
 
 
 pri draw_detail() | x
@@ -808,40 +843,35 @@ pri draw_list() | i, y, p
     if strsize(p) < 19
       next
     if i + 1 == lst_hl
-      glyph(4, y, G_RIGHT, 2, 3)
-    text(18, y, p, 12, 3, 4)                                   ' index:callsign
-    text(252, y, p + 13, 5, 3, 4)                              ' time
-    text(356, y, p + 19, 8, 2, 4)                              ' type
+      glyph(TX, y, G_RIGHT, 2, 4)
+    text(74, y, p, 12, 3, 4)                                   ' index:callsign
+    text(298, y, p + 13, 5, 2, 4)                              ' time
+    text(372, y, p + 19, 8, 2, 4)                              ' type
 
 
 pri seventh(p_str)
 
-  '' Extra key the head labels at the far right of the bottom row (its Vol A press).
+  '' Key the head labels at the far right of the bottom row (its Vol A press).
 
-  extra := true
-  fill(2, 2, 72, 24)
-  text(20, 6, p_str, 3, 2, 2)
+  p_extra := p_str
 
 
 pri five_keys()
 
-  '' List side keys: jump five entries (the head's CALL and VFO positions).
+  '' List side keys: jump five entries.
 
-  fives := true
-  fill(FIVE_X, 2, 72, 24)
-  key_label(FIVE_X + 23, 4, LB_UP5, 2)
-  fill(FIVE_X + 80, 2, 72, 24)
-  key_label(FIVE_X + 103, 4, LB_DN5, 2)
+  side_key(0, 0, LB_UP5)
+  side_key(0, 1, LB_DN5)
 
 
-pri draw_lines(p, hl) | i
+pri draw_lines(x, p, hl) | i
 
-  '' Five plain lines of up to 31 characters; hl = marked line (1..5) or 0.
+  '' Five plain lines of up to 31 characters, marker column at x; hl = marked line (1..5) or 0.
 
   repeat i from 0 to NLIST - 1
     if i + 1 == hl
-      glyph(4, 40 + i * 44, G_RIGHT, 2, 3)
-    text(20, 40 + i * 44, p + i * LLEN, 31, 2, 3)
+      glyph(x, 40 + i * 44, G_RIGHT, 2, 3)
+    text(x + 16, 40 + i * 44, p + i * LLEN, 31, 2, 3)
 
 
 pri draw_message_menu() | i
@@ -857,16 +887,19 @@ pri draw_message_menu() | i
   p_soft := @k_message
 
 
-pri draw_soft() | i, p, n
+pri draw_soft() | i, p, n, x, wid
 
-  '' Bottom keys: six labels of 6 characters, centred in their boxes.  Blank label = no box.
+  '' Bottom keys: six labels of 6 characters, centered in their boxes, and p_extra as a seventh.
+  '' Blank label = no box.
 
-  repeat i from 0 to 5
-    p := p_soft + i * 6
-    n := label_len(p)
+  repeat i from 0 to p_extra ? 6 : 5
+    p := (i == 6) ? p_extra : p_soft + i * 6
+    n := (i == 6) ? strsize(p) : label_len(p)
     if n
-      frame(i * 80 + 2, SOFT_Y, 76, SOFT_H)
-      text(i * 80 + 40 - n * 6, SOFT_Y + 14, p, n, 2, 2)
+      x := p_extra ? i * W / 7 : i * 80
+      wid := p_extra ? 64 : 76
+      frame(x + 2, SOFT_Y, wid, SOFT_H)
+      text(x + 2 + wid / 2 - n * 6, SOFT_Y + 14, p, n, 2, 2)
 
 
 pri label_len(p) : n | i
@@ -878,9 +911,14 @@ pri label_len(p) : n | i
 
 pri side_key(right, row, label) | x
 
+  if right
+    rights |= 1 << row
+  else
+    lefts |= 1 << row
   x := right ? W - SIDE_W : 0
   fill(x, SIDE_Y + row * SIDE_DY, SIDE_W, SIDE_H)
-  key_label(x + 2, SIDE_Y + row * SIDE_DY + 13, label, 3)
+  if label <> LB_NONE
+    key_label(x + 2, SIDE_Y + row * SIDE_DY + 13, label, 3)
 
 
 pri key_label(x, y, label, s) | r, c, bits
@@ -913,29 +951,22 @@ pub touch_key(x, y) : k | row
 
   if (x < 0) or (x >= W) or (y < 0) or (y >= H)
     return 0
-  if y >= ((editing or using) ? SOFT_Y - 4 : SOFT_TOP)
-    k := x / 80
+  if y >= SOFT_TOP
+    if p_extra
+      k := x * 7 / W
+      if k == 6
+        return $8D
+    else
+      k := x / 80
     return label_len(p_soft + k * 6) ? $87 + k : 0
-  if using and (y >= EDIT_Y) and (x < 80)
-    return $84
-  if editing and (y >= EDIT_Y) and (x < 320)
-    return lookupz(x / 80 : $85, $83, $84, $8D)
-  if extra and (y < 32) and (x < 80)
-    return $8D
-  if fives and (y < 32) and (x >= FIVE_X)
-    return (x < FIVE_X + 76) ? $85 : $83
-  ifnot sides
-    return 0
 
   row := (y - SIDE_Y) / SIDE_DY
   if (y >= SIDE_Y) and (row < 3) and ((y - SIDE_Y) // SIDE_DY < SIDE_H)
-    if x >= W - SIDE_W
+    if (x >= W - SIDE_W) and ((rights >> row) & 1)
       k := lookupz(row : KEY_PWR, $81, $82)                    ' PWR, PM, MNU
-    elseif x < SIDE_W
-      k := lookupz(row : $85, $83, $84)                        ' CALL, VFO, MR
-  if byte[tag("0")] <> "1"
-    return (k == KEY_PWR) ? k : 0
-  if (k == 0) and (y >= FREQ_TOP) and (y < FREQ_BOT) and (x >= BAND_AX) and (x < W - SIDE_W)
+    elseif (x < SIDE_W) and ((lefts >> row) & 1)
+      k := lookupz(row : $85, $83, $84)                        ' CALL, VFO, MR positions
+  if sides and (byte[tag("0")] == "1") and (k == 0) and (y >= FREQ_TOP) and (y < FREQ_BOT) and (x >= BAND_AX) and (x < W - SIDE_W)
     k := (x < BAND_BX) ? $8D : $8E                             ' tap a frequency to select its band
 
 
@@ -947,10 +978,12 @@ pri boxed(x, y, p_str, n)
   text(x + 2, y, p_str, n, 2, 2)
 
 
-pri cursor(x, y, wid, blink)
+pri cursor(x, y, wid, hgt, blink)
 
-  ifnot blink
-    fill(x, y, wid - 4, 3)
+  '' Typing position: the character alternates with a solid block.
+
+  if blink
+    fill(x, y, wid, hgt)
 
 
 pri text(x, y, p, n, sx, sy) : x2
@@ -959,13 +992,14 @@ pri text(x, y, p, n, sx, sy) : x2
 
   repeat while n-- and byte[p]
     glyph(x, y, byte[p++], sx, sy)
-    x += (sx == 4) ? CW : 6 * sx
+    x += (sx == 4) ? CW : ((sx == 5) ? 16 : 6 * sx)
   return x
 
 
-pri glyph(x, y, c, sx, sy) | p, r, bits, i, a, v
+pri glyph(x, y, c, sx, sy) | p, r, bits, i, a, v, byte wide[8]
 
   '' One character.  sx 1..3: small font, each dot sx * sy.  sx = 4: large font, CW wide, 8 * sy high.
+  '' sx = 5: small font 16 px wide, for 25 columns beside the left keys.
 
   if sx == 4
     if (c > " ") and (c <= "~")
@@ -991,6 +1025,11 @@ pri glyph(x, y, c, sx, sy) | p, r, bits, i, a, v
     G_ARR_R   : p := @g_ar_r
     G_ARR_L   : p := @g_ar_l
     other     : return
+  if sx == 5
+    repeat r from 0 to 7
+      wide[r] := byte[p][r] << 2
+    raster(x, y, @wide, 8, 24, sy)
+    return
   if (x < 0) or (x + 6 * sx > W) or (y < 0) or (y + 8 * sy > H)
     return
 
