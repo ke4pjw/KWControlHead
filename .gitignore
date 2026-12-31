@@ -15,3 +15,6 @@ TMD700_MITM_Top.log
 *.p2asm
 *.lst
 p2_port.cache
+
+# Pictures of failed regression tests
+tests/out/

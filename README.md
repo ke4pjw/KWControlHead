@@ -64,6 +64,14 @@ source ./detect_p2.sh
 Engineering note: on an inline UART repeater, slew-limit the TX pins — they sit
 next to the RX pins, and fast edges couple into them and corrupt received bytes.
 
+## Regression tests
+
+`tests/run.ps1` builds the replacement-head program, loads it into the P2 (RAM only) and feeds recorded
+deck frames to a hidden copy of the screen code. Pictures (both blink phases) and touch keys are compared
+with known good checksums; `tests/golden/*.png` shows what they look like. Takes about a minute and needs
+only the P2 on USB. `-Radio` adds live tests with the radio (`tests/radio.txt`); they never transmit.
+After a wanted change of the display: `-Update`.
+
 ## Roadmap
 
 1. **P2 MITM bridge** — transparent passthrough + decoded monitor ✅, injection + HEADLESS/BODYLESS modes (in progress)

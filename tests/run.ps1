@@ -1,0 +1,147 @@
+# Regression tests of the TM-D700 replacement head.
+#
+#   tests\run.ps1                    screen tests: needs the P2 on USB, not the radio
+#   tests\run.ps1 -Radio             also the tests with the radio connected and powered (radio.txt); the
+#                                    radio must be on the main screen settings listed there
+#   tests\run.ps1 -RadioOnly         just those
+#   tests\run.ps1 -Match visual      only the tests whose name matches
+#   tests\run.ps1 -Update            accept the present screens as good: rewrites golden\*.txt and the
+#                                    contact sheets golden\*.png (look at them before committing)
+#   -Binary x.binary                 test this build instead of compiling the sources
+#
+# Every test feeds recorded deck frames to a hidden copy of the screen code in the P2 and compares
+# the checksum of the picture in both blink phases and the layout of the touch keys.  Pictures of
+# failed tests go to tests\out\.  Exit code = number of failed tests.
+param([string]$Port = 'COM3', [string]$Match = '.', [switch]$Update, [switch]$Radio, [switch]$RadioOnly, [string]$Binary,
+      [string]$SpinTools = 'C:\spin-tools')
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot
+. "$root\tools\p2load.ps1"
+Add-Type -AssemblyName System.Drawing
+$outDir = "$PSScriptRoot\out"; $gold = "$PSScriptRoot\golden"
+$null = New-Item -ItemType Directory -Force $outDir, $gold
+
+function Build {
+  $bin = "$outDir\head"
+  if (Test-Path "$bin.binary") { [IO.File]::Delete("$bin.binary") }
+  Push-Location $root
+  $msg = & "$SpinTools\spinc.exe" --no-warn-unused-methods -b -L "$SpinTools\library\spin2" -o $bin TMD700_Head_Top.spin2
+  Pop-Location
+  if (-not (Test-Path "$bin.binary")) { $msg | Out-Host; throw 'build failed' }
+  "$bin.binary"
+}
+
+# test files -> list of @{ file; name; frames }, "+name" replaced by that test's frames
+function Read-Cases([string]$file) {
+  $all = @{}; $list = New-Object Collections.ArrayList; $cur = $null
+  foreach ($l in [IO.File]::ReadAllLines("$PSScriptRoot\$file.txt")) {
+    if ($l -match '^\[(\S+)\]\s*$') {
+      $cur = @{ file = $file; name = $Matches[1]; frames = New-Object Collections.ArrayList }
+      if ($all.ContainsKey($cur.name)) { throw "$file.txt: two tests named $($cur.name)" }
+      $all[$cur.name] = $cur; $null = $list.Add($cur)
+    }
+    elseif ($l -match '^\+(\S+)') {
+      if (-not $all.ContainsKey($Matches[1])) { throw "$file.txt: +$($Matches[1]) is not defined above" }
+      $cur.frames.AddRange($all[$Matches[1]].frames)
+    }
+    elseif ($l -match '^  (.+)$') { $null = $cur.frames.Add($Matches[1]) }
+    elseif ($l -and $l[0] -ne '#') { throw "$file.txt: cannot read: $l" }
+  }
+  , $list
+}
+
+$script:rx = New-Object Text.StringBuilder
+function Pump { $s = $p.ReadExisting(); if ($s) { $null = $rx.Append($s) } else { Start-Sleep -Milliseconds 1 } }
+
+# Send TNEW, the frames and TDRAW.  The P2 answers each frame with "." and has a 512-byte buffer.
+function Run-Case($c) {
+  $null = $rx.Clear(); $p.Write("TNEW`r"); $sent = New-Object Collections.Queue; $open = 5; $acked = 0
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  $lines = @($c.frames | ForEach-Object { "TFEED $_`r" }) + "TDRAW $($c.name)`r"
+  foreach ($l in $lines) {
+    while ($open + $l.Length -gt 380) {
+      Pump; if ($sw.ElapsedMilliseconds -gt 5000) { return $null }
+      $n = ([regex]::Matches($rx.ToString(), '(?m)^\.+|(?<=\.)\.+') | ForEach-Object { $_.Length } | Measure-Object -Sum).Sum
+      while ($acked -lt $n -and $sent.Count) { $open -= $sent.Dequeue(); $acked++ }
+    }
+    $p.Write($l); $open += $l.Length; $sent.Enqueue($l.Length)
+  }
+  while ($sw.ElapsedMilliseconds -lt 5000) {
+    if ($rx.ToString() -match "TEST $([regex]::Escape($c.name)) (\w{8}) (\w{8}) (\w{8}) (\w*)\r\n") { return "$($Matches[1]) $($Matches[2]) $($Matches[3]) $($Matches[4])" }
+    Pump
+  }
+}
+
+# Picture of the test just run, blink phase 0 or 1
+function Get-Picture([int]$phase) {
+  for ($try = 0; $try -lt 3; $try++) {
+    $null = $rx.Clear(); $p.Write("TDUMP $phase`r"); $sw = [Diagnostics.Stopwatch]::StartNew()
+    while ($rx.ToString() -notmatch 'FB END (\d+)\r\n' -and $sw.ElapsedMilliseconds -lt 4000) { Pump }
+    $want = [regex]::Match($rx.ToString(), 'FB END (\d+)').Groups[1].Value
+    $rows = [regex]::Matches($rx.ToString(), 'FB (\d+) ([0-9A-F]{120})\r')
+    if ("$($rows.Count)" -eq $want) { break }
+  }
+  $bmp = New-Object Drawing.Bitmap 480, 320, ([Drawing.Imaging.PixelFormat]::Format1bppIndexed)
+  $pal = $bmp.Palette; $pal.Entries[0] = [Drawing.Color]::FromArgb(255, 170, 0); $pal.Entries[1] = [Drawing.Color]::FromArgb(30, 20, 0); $bmp.Palette = $pal
+  foreach ($m in $rows) {
+    $r = New-Object byte[] 60
+    for ($i = 0; $i -lt 60; $i++) { $r[$i] = [Convert]::ToByte($m.Groups[2].Value.Substring($i * 2, 2), 16) }
+    $d = $bmp.LockBits((New-Object Drawing.Rectangle 0, ([int]$m.Groups[1].Value), 480, 1), 'WriteOnly', 'Format1bppIndexed')
+    [Runtime.InteropServices.Marshal]::Copy($r, 0, $d.Scan0, 60); $bmp.UnlockBits($d)
+  }
+  $bmp
+}
+
+# Contact sheet: small pictures with their names, at most 60 to a sheet
+function Save-Sheets([string]$file, $pics) {
+  Get-ChildItem $gold -Filter "$file-*.png" | ForEach-Object { [IO.File]::Delete($_.FullName) }
+  $font = New-Object Drawing.Font 'Consolas', 9; $w = 240; $h = 160; $cols = 6
+  for ($s = 0; $s -lt $pics.Count; $s += 60) {
+    $part = @($pics[$s..([Math]::Min($s + 59, $pics.Count - 1))])
+    $sheet = New-Object Drawing.Bitmap ($cols * ($w + 8)), ([int][Math]::Ceiling($part.Count / $cols) * ($h + 22))
+    $g = [Drawing.Graphics]::FromImage($sheet); $g.Clear([Drawing.Color]::White); $g.InterpolationMode = 'HighQualityBicubic'
+    for ($i = 0; $i -lt $part.Count; $i++) {
+      $x = ($i % $cols) * ($w + 8); $y = [Math]::Floor($i / $cols) * ($h + 22)
+      $g.DrawString($part[$i].name, $font, [Drawing.Brushes]::Black, $x, $y)
+      $g.DrawImage($part[$i].pic, [int]$x, [int]($y + 16), $w, $h)
+    }
+    $sheet.Save("$gold\$file-$([int]($s / 60) + 1).png"); $g.Dispose(); $sheet.Dispose()
+  }
+}
+
+if (-not $Binary) { $Binary = Build }
+$p = Connect-P2 $Port $Binary
+$fail = 0; $total = 0; $clock = [Diagnostics.Stopwatch]::StartNew()
+try {
+  while ($clock.ElapsedMilliseconds -lt 5000 -and ($script:P2First + $rx.ToString()) -notmatch 'ready') { Pump }
+  Start-Sleep -Milliseconds 200; $null = $p.ReadExisting()
+  foreach ($file in 'screens', 'menus') {
+    if ($RadioOnly) { break }
+    $good = @{}; $gf = "$gold\$file.txt"
+    if (Test-Path $gf) { foreach ($l in [IO.File]::ReadAllLines($gf)) { $n, $v = $l -split ' ', 2; $good[$n] = $v } }
+    $pics = New-Object Collections.ArrayList; $new = New-Object Collections.ArrayList
+    foreach ($c in (Read-Cases $file)) {
+      if ($c.name -notmatch $Match) { if ($good[$c.name]) { $null = $new.Add("$($c.name) $($good[$c.name])") }; continue }
+      $total++; $got = Run-Case $c
+      if (-not $got) { $got = Run-Case $c }
+      if (-not $got) { "FAIL $($c.name): no answer"; $fail++; continue }
+      $null = $new.Add("$($c.name) $got")
+      if ($Update) { $null = $pics.Add(@{ name = $c.name; pic = (Get-Picture 0) }) }
+      elseif ($got -ne $good[$c.name]) {
+        $fail++
+        $a = $got -split ' '; $b = "$($good[$c.name])" -split ' '
+        $why = if (-not $good[$c.name]) { 'no known good result' } else { (@('picture', 'picture (blink)', 'touch areas', 'touch keys') | Where-Object { $i = [array]::IndexOf(@('picture', 'picture (blink)', 'touch areas', 'touch keys'), $_); $a[$i] -ne $b[$i] }) -join ', ' }
+        "FAIL $($c.name): $why"
+        if ($fail -le 30) { (Get-Picture 0).Save("$outDir\$($c.name -replace "[^\w]", "_").png") }
+      }
+    }
+    if ($Update) {
+      [IO.File]::WriteAllLines($gf, [string[]]$new)
+      if ($Match -eq '.') { Save-Sheets $file $pics }
+    }
+  }
+  if (($Radio -or $RadioOnly) -and -not $Update) { . "$PSScriptRoot\radio.ps1"; Test-Radio $Match }
+} finally { $p.Close() }
+if ($radioTotal) { "$($radioTotal - $radioFail) of $radioTotal radio tests passed, $radioFail failed" }
+"$($total - $fail) of $total screen tests passed, $fail failed, $([int]$clock.Elapsed.TotalSeconds) s$(if ($Update) { ' (known good results rewritten)' })"
+exit ($fail + $radioFail)

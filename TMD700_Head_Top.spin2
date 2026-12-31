@@ -18,6 +18,11 @@
 ''     SHOW <frame>      send a deck frame (tag + text) to the real head and to our screen;
 ''                       display only, until the deck next sends that tag.  \hh = byte in hex
 ''     BG hhhh           try a background colour (RGB565) on the display; lasts until reset
+''     DOWN hh           press key hh without letting go; KEY hh ends it
+''     HELD hh           report key hh as held at the next power-on
+''     TNEW, TFEED <frame>, TDRAW <name>, TDUMP 0|1
+''                       regression tests on a hidden screen: start over, give it a deck
+''                       frame, print checksums and touch keys, send its picture
 ''     TAP xxx yyy       act as if the display were touched at x,y (decimal)
 ''     HOLD xxx yyy      the same, as a long press
 ''   Each command is answered with "CMD <text> -> ok / FAILED / rejected".
@@ -32,8 +37,8 @@ con
   PC_BAUD  = 2_000_000                                         ' programming port, P63 rx / P62 tx
 
   GAP_MS   = 500                                               ' idle gap (ms) that inserts a divider
-  LINE_MAX = 640
-  CMD_MAX  = 120
+  LINE_MAX = 32 + 6 * mitm.MAXPAY                           ' longest line: every byte shown as [0xhh]
+  CMD_MAX  = 480
 
   LCD_ON   = TRUE                                              ' FALSE = no display attached
   INK      = lcd.BLACK                                         ' display colours: dark on amber, like the radio
@@ -53,8 +58,9 @@ obj
   strs : "jm_strings"
   scr  : "tmd700_screen"
   demo : "tmd700_demo"
+  tst  : "tmd700_screentest"                                   ' hidden screen for the regression tests
   lcd  : "ili9486_xpt2046"
-  term : "jm_fullduplexserial"                                ' buffered serial to the PC
+  term : "jm_fullduplexserial" | RXBUF_SIZE = 512                              ' buffered serial to the PC
 
 
 var
@@ -70,6 +76,7 @@ var
   long  t_state, t_down, t_last, t_key, t_x, t_y                         ' touch: 0 idle, 1 settling, 2 key held, 3 done
   long  colours                                                ' fg << 16 | bg in use
   long  want_demo, demo_tries, t_demo                          ' demo mode wanted; switch attempts left; next one
+  long  held                                                   ' button to report as held at the next power-on
   long  shown_test                                             ' redraw after a SHOW command
 
 
@@ -107,9 +114,9 @@ pub main() | p, alive, dirty, blink, t_blink
       dirty := true
     if demo.tick(scr.demo_on())
       dirty := true
-      set_colours()
     if dirty and not mitm.frame_avail()                        ' draw once a burst has been taken in
       dirty := false
+      set_colours()
       if demo.road()
         demo.draw(scr.buffer(), scr.large_font())
         scr.only_pwr()
@@ -128,12 +135,15 @@ pri take_frame(^mitm.rxframe pf) : changed
 
   if (pf.dir == mitm.DIR_BODY) and not (pf.attr & (mitm.ATTR_KEEPALIVE | mitm.ATTR_CR))
     scr.feed(@pf.payload, pf.len)
-    if pf.payload[0] == "0"
+    if (pf.payload[0] == "0") and (pf.len > 1)                 ' (a bare "0" follows a PM recall)
       if pf.payload[1] <> "1"
         powered := false
         want_demo := false
       elseifnot powered
         powered := true
+        if held                                                ' the head reports it within 0.1 s of power-on
+          term.fstr1(string("HELD key -> %s\r\n"), mitm.held_key(held) ? string("ok") : string("FAILED"))
+          held := 0
         set_demo(DEMO_WAIT_MS)                                 ' once the deck has said whether demo is on
     return true
   if (pf.dir == mitm.DIR_HEAD) and (pf.payload[0] == mitm.KEY_DEMO)
@@ -165,11 +175,11 @@ pri check_demo()
 
 pri set_colours() | c, fg, bg
 
-  '' Colours for the demo's brightness and night scenes; the normal ones when it is not running.
+  '' Colours for the dimmer and reverse mode settings, or the demo's brightness and night scenes.
 
   fg := INK
-  bg := long[@dimmed][demo.level()]
-  if demo.night()
+  bg := long[@dimmed][scr.demo_on() ? demo.level() : (powered ? scr.backlight() : 4)]
+  if scr.negative() ^ (scr.demo_on() and demo.night())
     fg, bg := bg, fg
   c := fg << 16 | bg
   if LCD_ON and (c <> colours)
@@ -254,11 +264,10 @@ pri press(k) : ok
     return mitm.key(k)
 
 
-pri dump() | y, i, p, v, n
+pri dump(p) | y, i, v, n
 
-  '' Send the drawn screen, one "FB rrr <120 hex>" line per non-blank row.
+  '' Send the drawn screen at p, one "FB rrr <120 hex>" line per non-blank row.
 
-  p := scr.buffer()
   n := 0
   repeat y from 0 to scr.H - 1
     v := 0
@@ -285,24 +294,24 @@ pri hexd(n) : c
 
 pri check_cmd() | c
 
-  '' Collect one command character; run the command on CR.
+  '' Collect the command characters that are waiting; run a command on CR.
 
-  c := term.rxcheck()                                          ' -1 if nothing waiting
+  repeat while (c := term.rxcheck()) >= 0
+    if c == 13
+      if cmdlen > CMD_MAX
+        term.fstr0(string("CMD too long -> rejected\r\n"))
+      elseif cmdlen
+        cmd[cmdlen] := 0
+        run_cmd()
+      cmdlen := 0
+      return
+    if (c >= " ") and (c <= "~")
+      if cmdlen < CMD_MAX
+        cmd[cmdlen] := c
+      cmdlen := (cmdlen + 1) <# (CMD_MAX + 1)
 
-  if c == 13
-    if cmdlen > CMD_MAX
-      term.fstr0(string("CMD too long -> rejected\r\n"))
-    elseif cmdlen
-      cmd[cmdlen] := 0
-      run_cmd()
-    cmdlen := 0
-  elseif (c >= " ") and (c <= "~")
-    if cmdlen < CMD_MAX
-      cmd[cmdlen] := c
-    cmdlen := (cmdlen + 1) <# (CMD_MAX + 1)
 
-
-pri run_cmd() | ok, a, b
+pri run_cmd() | ok, a, b, p_keys
 
   '' Exact forms only: a dropped or damaged character must not become another command.
 
@@ -311,7 +320,25 @@ pri run_cmd() | ok, a, b
   elseif strcomp(@cmd, string("OFF"))
     ok := mitm.power(false)
   elseif strcomp(@cmd, string("DUMP"))
-    dump()
+    dump(scr.buffer())
+    ok := true
+  elseif strcomp(@cmd, string("TNEW"))                         ' tests on the hidden screen: no "CMD" answers
+    tst.restart()
+    return
+  elseif (cmdlen >= 7) and prefix(string("TFEED "))
+    unescape()
+    tst.feed(@cmd + 6, cmdlen - 6)
+    term.tx(".")                                               ' the PC paces itself by these
+    return
+  elseif (cmdlen >= 7) and prefix(string("TDRAW "))
+    b := tst.draw(true)
+    ok := tst.draw(false)
+    a, p_keys := tst.touch_map()
+    term.fstr5(string("TEST %s %.8x %.8x %.8x %s\r\n"), @cmd + 6, ok, b, a, p_keys)
+    return
+  elseif (cmdlen == 7) and prefix(string("TDUMP "))
+    tst.draw(cmd[6] == "1")
+    dump(tst.buffer())
     ok := true
   elseif strcomp(@cmd, string("UP"))
     ok := mitm.tune(1)
@@ -337,6 +364,11 @@ pri run_cmd() | ok, a, b
     ok := true
   elseif (cmdlen == 6) and prefix(string("KEY ")) and ((a := hex2(4)) >= 0)
     ok := mitm.key(a)
+  elseif (cmdlen == 7) and prefix(string("DOWN ")) and ((a := hex2(5)) >= 0)
+    ok := mitm.key_down(a)
+  elseif (cmdlen == 7) and prefix(string("HELD ")) and ((a := hex2(5)) >= 0)
+    held := a
+    ok := true
   elseif (cmdlen == 10) and prefix(string("KNOB ")) and (cmd[7] == " ") and ((a := hex2(5)) >= 0) and ((b := hex2(8)) >= 0)
     ok := mitm.knob(a, b)
   else

@@ -1,0 +1,93 @@
+'' =================================================================================================
+''
+''   File....... tmd700_screentest.spin2
+''   Purpose.... Regression tests of the screen drawing: a second, hidden copy of tmd700_screen is
+''              fed deck frames and drawn; the PC compares the checksums with known good ones
+''              (tests/run.ps1).  Nothing here reaches the radio or the display.
+''   Author.... Terry (KE4PJW) / ke4pjw  --  built with Claude Code
+''   Target.... P2
+''
+'' =================================================================================================
+
+
+con
+
+  KEYS_MAX = 24                                                ' different touch keys on one screen
+  GRID     = 10                                                ' touch map: one probe every so many pixels
+
+
+obj
+
+  scr : "tmd700_screen"
+
+
+var
+
+  byte  keys[KEYS_MAX * 2 + 1]
+
+
+pub restart()
+
+  '' Forget everything: radio switched on, greeting over.
+
+  scr.start()
+  scr.feed(string("01"), 2)
+  scr.skip_splash()
+
+
+pub feed(p, len)
+
+  scr.feed(p, len)
+
+
+pub buffer() : p
+
+  return scr.buffer()
+
+
+pub draw(blink) : h
+
+  '' Draw one blink phase; returns the checksum of the picture.
+
+  scr.draw(blink)
+  return checksum(scr.buffer(), scr.FB_BYTES / 4)
+
+
+pub touch_map() : h, p_keys | x, y, k, i, n
+
+  '' Checksum of the keys all over the screen last drawn, and the different keys in the order met
+  '' (left to right, top to bottom) as hex digits.
+
+  n := 0
+  h := $811C9DC5
+  repeat y from GRID / 2 to scr.H - 1 step GRID
+    repeat x from GRID / 2 to scr.W - 1 step GRID
+      k := scr.touch_key(x, y)
+      h := (h ^ k) * 16_777_619
+      if k
+        repeat i from 0 to KEYS_MAX - 1
+          if i == n
+            keys[n * 2] := hexd(k >> 4)
+            keys[n * 2 + 1] := hexd(k)
+            n++
+            quit
+          if (keys[i * 2] == hexd(k >> 4)) and (keys[i * 2 + 1] == hexd(k))
+            quit
+  keys[n * 2] := 0
+  return h, @keys
+
+
+pri checksum(p, longs) : h
+
+  '' FNV-1a over longs.
+
+  h := $811C9DC5
+  repeat longs
+    h := (h ^ long[p]) * 16_777_619
+    p += 4
+
+
+pri hexd(n) : c
+
+  n &= $F
+  return (n < 10) ? n + "0" : n + "A" - 10

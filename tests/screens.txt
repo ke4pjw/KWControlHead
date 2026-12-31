@@ -1,0 +1,454 @@
+# Screens of the replacement head, as deck frames.  Used by tests/run.ps1.
+#
+#   [name]        a test: the hidden screen starts empty (radio just switched on, greeting over)
+#   +name         first the frames of that other test
+#   two spaces, then a frame: tag and text; \hh is a byte in hex, a space at the end is \20
+#
+# The frames were recorded from a TM-D700A; calls and texts of other stations are made up.
+# After a wanted change of the display: tests/run.ps1 -Update, then look at the new pictures.
+
+# ---- main screen ----
+
+[home]
+  ;1
+  50
+  =0
+  [0
+  700
+  F0
+  J0
+  L00
+  B0
+  @0
+  D0
+  G0
+  K0
+  M00
+  C0
+  A0
+  E0
+  21
+  31
+  6001
+  m00
+  40
+  k0
+  X000
+  H000
+  R0       \20
+  N0144.350 \20
+  P0  \20
+  Y000
+  I000
+  S0       \20
+  O0440.000 \20
+  Q0  \20
+
+[off]
++home
+  00
+
+[bare_0_after_pm_recall]
++home
+  0
+
+[tnc_off]
++home
+  20
+
+[packet_mode_9600]
++home
+  32
+  [4
+
+[data_band_b]
++home
+  [1
+
+[messages_waiting]
++home
+  m04
+
+[ptt_b]
++home
+  =1
+
+[ctrl_b]
++home
+  =2
+
+[both_b]
++home
+  =3
+
+[single_a]
++home
+  =4
+
+[single_b]
++home
+  =7
+
+[power_tone_shift]
++home
+  B1
+  C2
+  @1
+  A2
+  D1
+  E2
+  F1
+
+[dcs_asc]
++home
+  @3
+  F2
+  A3
+  G2
+
+[busy_meter]
++home
+  J1
+  L50
+  K1
+  M10
+
+[on_air]
++home
+  J2
+  L70
+
+[mute]
++home
+  52
+
+[abc]
++home
+  51
+
+[abc_and_mute]
++home
+  53
+
+[small_digits]
++home
+  N0144.3375
+  O0446.0125
+
+[band_118_am]
++home
+  N0118\15000 \20
+
+[band_1200]
++home
+  O0\1296.000 \20
+
+[mhz_mode]
++home
+  H400
+
+[scan]
++home
+  H800
+  I800
+
+# ---- memory, call ----
+
+[memory]
++home
+  P0  4
+
+[memory_named_locked_out]
++home
+  R0REPEATER
+  P1 14
+  S0HOME    \20
+  Q0200
+
+[call]
++home
+  R0CALL    \20
+
+[channel_display]
++home
+  N1Ch   8 \20
+  O1Ch   1 \20
+
+[pm_recalled]
++home
+  750
+  52
+
+# ---- [F] and selections ----
+
+[func]
++home
+  41
+  P<  2
+
+[func_empty_channel]
++home
+  41
+  P: 13
+
+[func_named]
++home
+  R0REPEATER
+  41
+  P< 14
+
+[func_long]
++home
+  42
+
+[key_func_2]
++home
+  k1
+
+[key_func_3_func]
++home
+  k2
+  41
+
+[step]
++home
+  45
+  H?30
+  N0  5.0   \20
+
+[tone_select]
++home
+  @2
+  46
+  H?30
+  N0 88.5   \20
+  P8  8
+
+[dcs_select]
++home
+  @3
+  46
+  H?30
+  N0   023  \20
+  P8  1
+
+[ctcss_scan]
++home
+  @2
+  46
+  R0CT SCAN\20
+  X??3
+  4D
+  H000
+  N0 88.5   \20
+  P0  8
+
+[pm_store]
++home
+  47
+
+[pm_recall]
++home
+  48
+
+[lock]
++home
+  49
+
+[lock_func]
++home
+  4E
+  P<  2
+
+# ---- visual scan ----
+
+[visual_start]
++home
+  24
+  801
+  :1E
+  :1E
+  40
+
+[visual_61]
++visual_start
+  9006
+  9017
+  9026
+  9054
+  91D3
+  91E3
+  91F2
+  9207
+  9211
+  93A2
+  93C3
+  9224
+
+[visual_paused]
++visual_61
+  811
+  :21
+
+[visual_cleared]
++visual_61
+  9FF0
+  91E0
+
+[visual_31]
++home
+  24
+  800
+  :0F
+  90F5
+  9007
+  91E2
+  9103
+
+[visual_91_band_b]
++home
+  =3
+  24
+  802
+  :2D
+  92D5
+  9007
+  95A2
+  92E3
+
+[visual_181]
++home
+  24
+  803
+  :5A
+  95A5
+  9007
+  95B7
+  95C7
+  9B42
+
+[visual_memory]
++home
+  24
+  801
+  :1D
+  P0  2
+  91D3
+
+# ---- notices and popups ----
+
+[opening_tnc]
++home
+  V12           OPENING TNC
+
+[heard]
++home
+  V12\06dP          W4TST-9\00
+
+[station_popup]
++home
+  4C
+  T10\06W4TST-9\00\00  Hello from Lebanon TN\00\00\00\00\00\00\00\00\00\00\00
+
+[popup_gone]
++station_popup
+  T0
+  40
+
+# ---- packet screens ----
+
+[detail_1]
++home
+  23
+  2N
+  `0 1
+  `1W4TST-9\00\00
+  `220:50
+  `30G \20
+  `4EM66SL
+  `525.3mi
+  `60
+  `7N 36\DF27.79'\00\00
+  `8W086\DF28.37'\00\00
+  `9p000P000h72b09871          \20
+  `A311
+  `BWEATHER\20
+  `C                            \20
+  `D0
+
+[detail_2]
++detail_1
+  `61
+
+[detail_3]
++detail_1
+  `62
+
+[detail_4]
++detail_1
+  `64
+
+[detail_object]
++detail_1
+  `301
+  `5----mi
+  `A---
+  `BFIXED  \20
+  `CIn Service cse000\DF s000m    \20
+
+[list]
++home
+  23
+  o11 1:W4TST-9\00\00 20:50 MOVING \20
+  o12 2:145.23CAT 20:48 OBJECT \20
+  o13 3:W4TST-3\00\00 20:41 WEATHER\20
+  o14 4:N0CALL\00\00\00 20:40 FIXED  \20
+  o15 5:N0CALL-10 20:38 KENWOOD\20
+
+[list_highlight_4]
++list
+  o4
+
+[monitor]
++home
+  2W
+  y10W4TST-9>APRS,WIDE2-1:        \20
+  y20!3627.79N/08628.37W-         \20
+  y30cmd:00:01:02\0F                 \20
+  y40cmd:\00\00\00\00
+  y50                              \20
+
+[dx_empty]
++home
+  2U
+  w11                          \20
+  w12                          \20
+  w13                          \20
+  w14                          \20
+  w15                          \20
+
+[message_menu]
++home
+  2O
+  q1
+
+[message_list]
++home
+  2P
+  r11\07 1:!\08W4TST-3\00\00 23:02   WARN
+  r12 2:B\08W4TST-9\00\00 21:10  \00\00\00\000
+  r13\07 3:W\08N0CALL\00\00\00 20:50  \00\00\00\000
+
+[message_list_highlight_3]
++message_list
+  r3
+
+[message]
++home
+  2Q
+  s\06\07 1:!\08W4TST-3\00\00 23:02   WARN               Meeting at the clubhouse on Tuesday at seven
+
+[my_position]
++home
+  2L
+  p020001 * 1: HOME     \06N  36\DF12.00'   W 086\DF18.00'  EM66UE

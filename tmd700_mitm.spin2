@@ -149,6 +149,7 @@ con { injection API -- P2-originated frames, to the deck or to the head }
 
   KEY_FIRST = $81                                             ' button codes accepted by key()
   KEY_LAST  = $9E
+  KEY_HELD  = $20                                             ' added to a button held at power-on
   KEY_DEMO  = $A7                                             ' [F] ($87) held at power-on (|$20)
   KEY_END   = $B0                                             ' end-of-burst marker after a button
 
@@ -188,6 +189,22 @@ pub key(code) : ok
     return false
   if inject_body(code, 0, 0)
     return inject_body(KEY_END, 0, 0)
+
+
+pub key_down(code) : ok
+
+  '' Button pressed and not yet let go: no end marker.  Finish with key().
+
+  if (code >= KEY_FIRST) and (code <= KEY_LAST) and (code <> $8F)
+    return inject_body(code, 0, 0)
+
+
+pub held_key(code) : ok
+
+  '' Report button $81..$8E as held at power-on.  Not MR: that starts a full reset.
+
+  if (code >= KEY_FIRST) and (code <= $8E) and (code <> $84)
+    return inject_body(code | KEY_HELD, 0, 0)
 
 
 pub demo_key() : ok

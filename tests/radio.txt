@@ -1,0 +1,308 @@
+# Tests with the radio: commands of TMD700_Head_Top and the deck frames that must answer them.
+#
+#   [name]
+#   > command     KEY hh, TAP xxx yyy, HOLD xxx yyy, UP, DN, ON, OFF ...
+#   < regex       a deck frame that must come after the last command (within 2 s, any order)
+#
+# Every test starts on the main screen with PTT and control on Band A, VFO mode, everything else
+# off, and must end the same way: the deck's power-on report is compared before and after.
+# Nothing here transmits; the runner refuses BCON.
+
+[tune]
+  > UP
+  < N0.*
+  > DN
+  < N0.*
+
+[func]
+  > KEY 87
+  < 41
+  < P[<:]...
+  > KEY 87
+  < 40
+
+[func_long]
+  > KEY 97
+  < 42
+  > KEY 87
+  < 40
+
+[tone]
+  > KEY 88
+  < @1
+  > KEY 88
+  < @2
+  > KEY 88
+  < @3
+  > KEY 88
+  < @0
+
+[shift]
+  > KEY 87
+  < 41
+  > KEY 89
+  < D1
+  > KEY 87
+  < 41
+  > KEY 89
+  < D2
+  > KEY 87
+  < 41
+  > KEY 89
+  < D0
+
+[reverse]
+  > KEY 89
+  < F1
+  > KEY 89
+  < F0
+
+[simplex_check]
+  > KEY 99
+  < F2
+  > KEY 89
+  < F0
+
+[power_level]
+  > KEY 8A
+  < B1
+  > KEY 8A
+  < B2
+  > KEY 8A
+  < B0
+
+[mute]
+  > KEY 8B
+  < 52
+  > KEY 8B
+  < 50
+
+[control]
+  > KEY 8C
+  < =2
+  > KEY 8C
+  < =0
+
+[band_select]
+  > KEY 8E
+  < =3
+  > KEY 8D
+  < =0
+
+[single_band]
+  > KEY 9D
+  < =4
+  > KEY 9D
+  < =0
+
+[memory_vfo]
+  > KEY 84
+  < P0...
+  > KEY 83
+  < P0 +
+
+[call]
+  > KEY 85
+  < R0CALL.*
+  > KEY 85
+  < R0 +
+
+[mhz]
+  > KEY 86
+  < H400
+  > KEY 86
+  < H000
+
+[tone_select]
+  > KEY 88
+  < @1
+  > KEY 87
+  < 41
+  > KEY 88
+  < 46
+  < P8.*
+  > KEY 87
+  < 40
+  > KEY 88
+  < @2
+  > KEY 88
+  < @3
+  > KEY 88
+  < @0
+
+[ctcss_scan]
+  > KEY 88
+  < @1
+  > KEY 88
+  < @2
+  > KEY 87
+  < 41
+  > KEY 88
+  < 46
+  > KEY 8B
+  < 4D
+  < R0CT SCAN.*
+  > KEY 87
+  < 40
+  > KEY 88
+  < @3
+  > KEY 88
+  < @0
+
+[step]
+  > KEY 87
+  < 41
+  > KEY 8A
+  < 45
+  > KEY 87
+  < 40
+
+[dimmer]
+  > KEY 87
+  < 41
+  > KEY 8C
+  < 45
+  > KEY 87
+  < 40
+
+[lock]
+  > KEY 87
+  < 41
+  > KEY 86
+  < 49
+  > KEY 87
+  < 4E
+  > KEY 86
+  < 40
+
+[pm_screens]
+  > KEY 81
+  < 48
+  > KEY 87
+  < 40
+  > KEY 87
+  < 41
+  > KEY 81
+  < 47
+  > KEY 87
+  < 40
+
+[menu]
+  > KEY 82
+  < 22
+  < b0.*
+  > KEY 82
+  < 2[01]
+
+[position]
+  > KEY 97
+  < 42
+  > KEY 8C
+  < 2L
+  > KEY 87
+  < 2[01]
+  < 40
+
+[messages]
+  > KEY 97
+  < 42
+  > KEY 8B
+  < 2O
+  > KEY 87
+  < 2[01]
+  < 40
+
+[dx]
+  > KEY 97
+  < 42
+  > KEY 82
+  < 2U
+  > KEY 87
+  < 2[01]
+  < 40
+
+[list]
+  > KEY 97
+  < 42
+  > KEY 88
+  < 23
+  > KEY 87
+  < 2[01]
+  < 40
+
+[monitor]
+  > KEY 97
+  < 42
+  > KEY 89
+  < 2W
+  > KEY 87
+  < 2[01]
+  < 40
+
+# the same through the touch keys
+
+[touch_func]
+  > TAP 040 296
+  < 41
+  > TAP 040 296
+  < 40
+
+[touch_func_long]
+  > HOLD 040 296
+  < 42
+  > TAP 040 296
+  < 40
+
+[touch_bottom_row]
+  > TAP 120 296
+  < @1
+  > TAP 120 296
+  < @2
+  > TAP 120 296
+  < @3
+  > TAP 120 296
+  < @0
+  > TAP 200 296
+  < F1
+  > TAP 200 296
+  < F0
+  > TAP 280 296
+  < B1
+  > TAP 280 296
+  < B2
+  > TAP 280 296
+  < B0
+  > TAP 360 296
+  < 52
+  > TAP 360 296
+  < 50
+  > TAP 440 296
+  < =2
+  > TAP 440 296
+  < =0
+
+[touch_left_keys]
+  > TAP 029 056
+  < R0CALL.*
+  > TAP 029 120
+  < R0 +
+  > TAP 029 184
+  < P0...
+  > TAP 029 120
+  < P0 +
+
+[touch_right_keys]
+  > TAP 450 120
+  < 48
+  > TAP 040 296
+  < 40
+  > TAP 450 184
+  < 22
+  > TAP 040 296
+  < 2[01]
+
+[touch_frequency]
+  > TAP 330 150
+  < =3
+  > TAP 150 150
+  < =0

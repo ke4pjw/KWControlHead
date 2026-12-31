@@ -55,6 +55,9 @@ con { internal }
   G_DOWN  = $19
   G_ARR_R = $1A
   G_ARR_L = $1B
+  G_EMPTY = $1C                                                ' hollow marker: memory channel not used
+  G_ASC   = $1D                                                ' antenna: automatic simplex check
+  G_STAR  = $1E                                                ' memory channel locked out of scans
   G_DEG   = $DF
 
   SIDE_W  = 58                                                 ' side key boxes
@@ -71,6 +74,11 @@ con { internal }
   LONG_DY = 43
 
   #0, LB_CALL, LB_VFO, LB_MR, LB_PM, LB_MNU, LB_CIN, LB_MV, LB_MIN, LB_PIN, LB_ABC, LB_TNC, LB_DX, LB_CHAR, LB_AA, LB_USE, LB_UP5, LB_DN5, LB_PWR, LB_NONE
+
+  VIS_N   = 181                                                ' visual scan: channels at most
+  VIS_X   = 12                                                 ' graph: left edge, base line
+  VIS_Y   = 236
+  VIS_V   = 5                                                  ' pixels per dot of height
 
   BAND_AX = 62                                                 ' band areas, 180 px each
   BAND_BX = 242
@@ -95,6 +103,8 @@ var
   byte  dx_hl
   byte  msl[NLIST * LLEN]                                      ' message list rows
   byte  ms_hl
+  byte  vis[VIS_N]                                             ' visual scan: level 0..7 per channel
+  byte  vis_ch                                                 ' channel measured last
   byte  sides                                                  ' bands currently touchable
   byte  lefts, rights                                          ' side keys on screen: bit = row
   long  p_soft                                                 ' current bottom labels (6 x 6 chars)
@@ -114,6 +124,11 @@ pub start()
   bytefill(@mon, 0, NLIST * LLEN)
   bytefill(@dxl, 0, NLIST * LLEN)
   bytefill(@msl, 0, NLIST * LLEN)
+  lst_hl := dx_hl := ms_hl := 0
+  clear_vis()
+  splash := false
+  lefts := rights := 0
+  p_extra := 0
   p_soft := @k_none
   sides := false
 
@@ -121,6 +136,13 @@ pub start()
 pub buffer() : p
 
   return @fb
+
+
+pub skip_splash()
+
+  '' End the power-on greeting now.
+
+  splash := false
 
 
 pub demo_on() : r
@@ -135,6 +157,21 @@ pub demo_asked() : r
   '' TRUE while the deck asks for demo mode, greeting or not.
 
   return byte[tag("e")] == "1"
+
+
+pub backlight() : level
+
+  '' Dimmer setting as brightness, 0 = off to 4 = full (tag ;: 0 = off, 1 = brightest to 4).
+
+  level := byte[tag(";")] - "0"
+  level := (level >= 1) and (level <= 4) ? 5 - level : (level == 0 ? 0 : 4)
+
+
+pub negative() : r
+
+  '' TRUE with REVERSE MODE (menu 1-1-3) on NEGATIVE: light on dark.
+
+  return byte[tag("j")] == "1"
 
 
 pub only_pwr()
@@ -199,7 +236,18 @@ pub feed(p, len) | t, i
       store(@mon + i * LLEN, p + 3, len - 3, LLEN)
     return
 
-  if (t == "0") and (len >= 2)
+  if t == "9" and len >= 4                                     ' visual scan: channel, level; channel FF = clear
+    i := hex2(p + 1)
+    if i == $FF
+      clear_vis()
+    elseif i < VIS_N
+      vis[i] := (byte[p][3] - "0") & 7
+      vis_ch := i
+    return
+
+  if t == "0"
+    if len < 2                                                 ' bare "0" after a PM recall: still on
+      return
     if (byte[p][1] == "1") and (byte[tag("0")] <> "1")         ' just switched on: greeting first
       splash := true
       t_splash := getms()
@@ -216,6 +264,12 @@ pub feed(p, len) | t, i
     byte[tag("c")] := 0
     byte[tag("p")] := 0
     byte[tag("z")] := 0
+
+
+pri clear_vis()
+
+  bytefill(@vis, 0, VIS_N)
+  vis_ch := VIS_N
 
 
 pri store(dst, src, n, size) | i, c
@@ -261,6 +315,8 @@ pub draw(blink) | s
     "2"   : draw_menu(blink)
     "N"   : draw_status()
             draw_detail()
+    "4"   : draw_status()
+            draw_visual(blink)
     "3"   : draw_status()
             draw_list()
     "W"   : draw_status()
@@ -313,8 +369,14 @@ pri draw_status() | p
 
   '' Top line: mute, TNC mode, unread message count, packet rate.  Blank with the TNC off.
 
-  if byte[tag("5")] == "2"
-    text(424, 4, string("MUTE"), 4, 2, 2)
+  p := tag("7")                                                ' programmable memory in use
+  if byte[p][0] >= "1" and byte[p][0] <= "5"
+    if byte[p][1] == "0"
+      glyph(420, 0, G_RIGHT, 2, 2)                             ' changes are stored in it by themselves
+    text(432, 0, string("PM"), 2, 2, 2)
+    glyph(456, 0, byte[p][0], 2, 2)
+  if byte[tag("5")] & 2
+    text(424, 14, string("MUTE"), 4, 2, 2)
   ifnot tnc_on()
     return
 
@@ -333,9 +395,9 @@ pri draw_status() | p
 
 pri tnc_on() : yes
 
-  '' Display state 20 = main screen with the TNC off.
+  '' Display states 20 (main screen) and 24 (visual scan, refused with the TNC on) = TNC off.
 
-  return byte[tag("2")] <> "0"
+  return (byte[tag("2")] <> "0") and (byte[tag("2")] <> "4")
 
 
 pri draw_main(blink) | e, m, i, popup
@@ -379,7 +441,11 @@ pri main_keys(m)
                return
     "6"      : p_soft := @k_tone                               ' tone / CTCSS / DCS choice
                return
-    "8"      : p_soft := @k_pm                                 ' programmable memory
+    "7"      : p_soft := @k_pmin                               ' programmable memory: store
+               return
+    "8"      : p_soft := @k_pm                                 ' programmable memory: recall
+               return
+    "D"      : p_soft := @k_esc                                ' tone scan
                return
     "9", "E" : p_soft := @k_lock                               ' locked: F stays usable for unlocking
                text(216, SOFT_Y + 14, string("LOCK"), 4, 2, 2)
@@ -390,6 +456,8 @@ pri main_keys(m)
                side_key(0, 2, LB_MR)
                side_key(1, 1, LB_PM)
                side_key(1, 2, LB_MNU)
+  if byte[tag("5")] & 1                                        ' automatic band change on
+    key_label(W - SIDE_W + 2, 218, LB_ABC, 3)
   side_key(1, 0, LB_PWR)
   sides := true
 
@@ -425,9 +493,9 @@ pri draw_notice(blink) | i, x, y, p
       glyph(x, y, byte[p][i], 2, 3)
 
 
-pri band_header(x, b, e, blink) | p, c
+pri band_header(x, b, e) | p, c
 
-  '' PTT / control, tone, shift, reverse, power; then memory channel and name.
+  '' PTT / control, tone, shift, reverse, power, lockout.
 
   if (e & 1) == b
     boxed(x, 30, string("PTT"), 3)
@@ -449,30 +517,116 @@ pri band_header(x, b, e, blink) | p, c
   c := byte[tag(b ? "G" : "F")]
   case c
     "1" : glyph(x + 132, 30, "R", 2, 2)
-    "2" : text(x + 112, 30, string("ASC"), 3, 2, 2)
-  p := tag(b ? "Q" : "P")                                      ' memory channel (after [F]: marker, blinking) and name
-  if byte[p][0] == "<"
-    glyph(x + 36, 84, G_RIGHT, 2, 3)
-  if byte[p][0] <> "8" and not ((byte[p][0] == "<") and blink) ' "8" = tone number, not shown
-    text(x, 84, p + 1, 3, 2, 3)
-  text(x + 48, 84, tag(b ? "S" : "R") + 1, 9, 2, 3)
+    "2" : glyph(x + 132, 30, G_ASC, 2, 2)
+  p := tag(b ? "Q" : "P")
+  if byte[p][0] & 1
+    glyph(x + 168, 30, G_STAR, 2, 2)
 
 
-pri draw_band(x, b, e, blink) | p, i, c, gx, n, mask, fy, tall
+pri band_name(x, xn, y, b, blink) | p, m, i
+
+  '' Name at x, memory channel or tone number at xn.  First digit of tag P / Q: bit 0 locked out,
+  '' 1 unused channel, 2 used channel (markers after [F]), 3 number blinks.
+
+  p := tag(b ? "Q" : "P")
+  if byte[p][0] & 4
+    glyph(xn - 16, y, G_RIGHT, 2, 3)
+  elseif byte[p][0] & 2
+    glyph(xn - 16, y, G_EMPTY, 2, 3)
+  if not ((byte[p][0] & 8) and blink)
+    text(xn, y, p + 1, 3, 2, 3)
+
+  p := tag(b ? "S" : "R")
+  m := blink ? blink_mask(tag(b ? "Y" : "X")) : 0
+  repeat i from 1 to 8
+    if byte[p][i] == 0
+      quit
+    ifnot (m >> (i - 1)) & 1
+      glyph(x + (i - 1) * 12, y, byte[p][i], 2, 3)
+
+
+pri draw_visual(blink) | b, e, c, i, n, step2, bw, mid, tick, cur, x0, x1
+
+  '' Visual scan: the frequency and one bar per channel, 3 dots per level, a dot being 2.5 pixels
+  '' wide.  Tag 8 = pause, width; tag : = cursor.  The base line is open at the cursor and at the
+  '' channel being measured.
+
+  e := byte[tag("=")] & 7
+  b := (e >> 1) & 1
+  band_header(BAND_AX, b, e)
+  band_name(BAND_BX, BAND_BX + 156, 34, b, blink)
+  draw_freq(BAND_AX, 56, true, b, blink)
+
+  n, step2, bw, tick := 61, 3, 2, 5                            ' channels, pitch and width in dots, marks
+  case byte[tag("8")][1]
+    "0" : n, step2, bw, tick := 31, 6, 4, 5
+    "2" : n, step2, bw, tick := 91, 2, 1, 10
+    "3" : n, step2, bw, tick := 181, 1, 1, 10
+  mid := n / 2
+  cur := byte[tag(":")] ? hex2(tag(":")) : -1
+  repeat i from 0 to n - 1
+    x0 := VIS_X + i * step2 * 5 / 2
+    x1 := VIS_X + (i * step2 + bw) * 5 / 2
+    c := vis[i] * 3 * VIS_V
+    if (i == cur) or ((i == vis_ch + 1) and (byte[tag("8")][0] <> "1"))
+      if c
+        fill(x0, VIS_Y + VIS_V - c, x1 - x0, c - VIS_V)
+    else
+      c #>= VIS_V
+      fill(x0, VIS_Y + VIS_V - c, x1 - x0, c)
+    if i < n - 1 and step2 > bw and i <> cur                   ' base line up to the next bar
+      fill(x1, VIS_Y, VIS_X + (i + 1) * step2 * 5 / 2 - x1, VIS_V)
+    if abs(i - mid) // tick == 0
+      fill(x0, VIS_Y + VIS_V, x1 - x0, VIS_V)
+  if byte[tag("8")][0] == "1" and not blink
+    text(300, 90, string("PAUSE"), 5, 3, 3)
+  p_soft := @k_visual
+
+
+pri hex2(p) : n | i, c
+
+  '' Two hexadecimal digits.
+
+  repeat i from 0 to 1
+    c := byte[p][i]
+    n := (n << 4) | ((c >= "A") ? c - "A" + 10 : c - "0") & $F
+
+
+pri draw_band(x, b, e, blink) | i, c, n
 
   '' One band.  b = 0 for A, 1 for B; the tag letters come in A/B pairs.
 
   if (b == 0) and (byte[tag("V")] == "1")
     draw_notice(blink)
   else
-    band_header(x, b, e, blink)
+    band_header(x, b, e)
+    band_name(x, x + 120, 84, b, blink)
 
   c := byte[tag("[")] & 3                                      ' data band: 0 = A, 1 = B (2, 3 = split, unverified)
   if tnc_on() and ((c == b) or (c >= 2))
     boxed(x + 156, 56, string("D"), 1)
 
-  tall := (e & 1) == b or ((e >> 1) & 1) == b                  ' taller digits on a band with PTT or control
-  fy := tall ? 124 : 134                                       ' (same baseline, 184)
+  draw_freq(x, 124, (e & 1) == b or ((e >> 1) & 1) == b, b, blink)
+
+  c := byte[tag(b ? "K" : "J")]                                ' receive / transmit
+  if c == "1"
+    text(x, 206, string("BUSY"), 4, 2, 2)
+  elseif c == "2"
+    text(x, 206, string("ONAIR"), 5, 2, 2)
+  n := byte[tag(b ? "M" : "L")] - "0"                          ' meter 0..7, shown whether or not BUSY is
+  repeat i from 0 to 6                                         ' seven blocks in three heights; unlit = one dot
+    if (n > 0) and (i >= n)
+      fill(x + 79 + i * 15, 217, 3, 3)
+    if i < n
+      c := lookupz(i : 4, 4, 8, 8, 8, 14, 14)
+      fill(x + 74 + i * 15, 220 - c, 12, c)
+
+
+pri draw_freq(x, y, tall, b, blink) | p, i, c, gx, mask, fy
+
+  '' Frequency of a band, 60 pixels high; digits are taller on a band with PTT or control.
+
+  fy := tall ? y : y + 10                                      ' (same baseline)
   p := tag(b ? "O" : "N")                                      ' flag, 7 large characters, 2 small
   mask := blink ? blink_mask(tag(b ? "I" : "H")) : 0
   gx := x
@@ -491,30 +645,17 @@ pri draw_band(x, b, e, blink) | p, i, c, gx, n, mask, fy, tall
     elseif c == $01
       gx += 12
     elseif c == "."
-      fill(gx + 2, 174, 6, 10)
+      fill(gx + 2, y + 50, 6, 10)
       gx += 12
     elseif c == $15                                           ' AM: shown as "_"
-      fill(gx, 180, 10, 4)
+      fill(gx, y + 56, 10, 4)
       gx += 12
     else
       if not tall and (c >= "0") and (c <= "9")
         raster(gx, fy, @font_s + (c - "0") * 10, 10, 24, 5)
       elseif c > " " and c <= "~"
-        raster(gx, 124, @font_l + (c - " ") * 12, 12, 24, 5)
+        raster(gx, y, @font_l + (c - " ") * 12, 12, 24, 5)
       gx += 24
-
-  c := byte[tag(b ? "K" : "J")]                                ' receive / transmit
-  if c == "1"
-    text(x, 206, string("BUSY"), 4, 2, 2)
-  elseif c == "2"
-    text(x, 206, string("ONAIR"), 5, 2, 2)
-  n := byte[tag(b ? "M" : "L")] - "0"                          ' meter 0..7, shown whether or not BUSY is
-  repeat i from 0 to 6                                         ' seven blocks in three heights; unlit = one dot
-    if (n > 0) and (i >= n)
-      fill(x + 79 + i * 15, 217, 3, 3)
-    if i < n
-      c := lookupz(i : 4, 4, 8, 8, 8, 14, 14)
-      fill(x + 74 + i * 15, 220 - c, 12, c)
 
 
 pri blink_mask(p) : m | i
@@ -709,10 +850,14 @@ pri draw_two_lines(src, focus, blink) | p, n
 pri blank_field(c, g, cat, i) : p | n, k, d, was
 
   '' Value with its blinking part blanked: all of it, or for the frequency range, time and date
-  '' only the number being edited (c header digit 3 = 0, 1, 2).
+  '' only the number being edited (c header digit 3 = 0, 1, 2).  Header 4nn: the last nn characters.
 
   p := @posbuf
   bytemove(p, c, SLOT)
+  if byte[c] == "4"
+    n := dec2(c + 1) <# strsize(c) - 3
+    bytefill(p + strsize(c) - n, " ", n)
+    return
   n := byte[c][2] - "0"
   k := (g == "1") and ((cat == "3" and i == "1") or (cat == "6" and (i == "3" or i == "4")))
   was := false
@@ -1059,6 +1204,9 @@ pri glyph(x, y, c, sx, sy) | p, r, bits, i, a, v, byte wide[8]
     G_DOWN    : p := @g_dn_
     G_ARR_R   : p := @g_ar_r
     G_ARR_L   : p := @g_ar_l
+    G_EMPTY   : p := @g_empt
+    G_ASC     : p := @g_asc_
+    G_STAR    : p := @g_star_
     other     : return
   if sx == 5
     repeat r from 0 to 7
@@ -1169,6 +1317,9 @@ k_func2   byte  "F OFF LIST  P.MON BCON  MSG   POS   "
 k_select  byte  "ESC         ", G_UP, "     ", G_DOWN, "           OK    "
 k_tone    byte  "ESC         ", G_UP, "     ", G_DOWN, "     SCAN  OK    "
 k_pm      byte  "OFF   1     2     3     4     5     "
+k_pmin    byte  "ESC   1     2     3     4     5     "
+k_esc     byte  "ESC                                 "
+k_visual  byte  "ESC         RESET       PAUSE SET   "
 k_lock    byte  "F                                   "
 k_monitor byte  "ESC                           HOLD  "
 k_message byte  "ESC         ", G_UP, "     ", G_DOWN, "           OK    "
@@ -1345,6 +1496,9 @@ g_up_     byte  $00,$08,$1C,$2A,$08,$08,$00,$00
 g_dn_     byte  $00,$08,$08,$2A,$1C,$08,$00,$00
 g_ar_r    byte  $00,$08,$04,$3E,$04,$08,$00,$00
 g_ar_l    byte  $00,$08,$10,$3E,$10,$08,$00,$00
+g_empt    byte  $00,$18,$14,$12,$14,$18,$00,$00
+g_asc_    byte  $3E,$1C,$1C,$08,$08,$08,$08,$00
+g_star_   byte  $08,$08,$3E,$1C,$1C,$36,$22,$00
 
 font
           byte  $00,$00,$00,$00,$00,$00,$00,$00   '  

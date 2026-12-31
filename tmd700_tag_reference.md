@@ -35,6 +35,28 @@ The `4` tag signals the current display context. The head uses this to know how 
 | `49` | Transceiver locked |
 | `4C` | APRS received-station popup active (accompanies `T` tag; clears to `40`) |
 | `4E` | Transceiver locked + [F] pressed (unlock in progress) |
+| `47` | PM store: ESC 1 2 3 4 5 (`48` = recall: OFF 1 2 3 4 5) |
+| `4D` | T / CT / DCS scan running: ESC only, `R` = `CT SCAN `, blinking through `X` |
+| `4A` | Seen only in the boot dump of a deck that ignored every key (2026-12-30); probably ALL LOCK |
+
+## Visual Scan (display state `24`, 2026-12-30)
+
+[F], [VISUAL].  Refused while the TNC is on (APRS or packet).  Keys: ESC, RESET, PAUSE, SET.
+
+The refusal is `41`, then `40`, without `24` (2026-12-31). So `24` also means that the TNC line at the top is
+blank, although the last `3` still says APRS or packet. The deck ignores the TNC key while it shows
+"OPENING TNC" (`V12`); wait for `V0` before pressing it again.
+
+| Tag | Payload | Meaning |
+|-----|---------|---------|
+| `8` | pause, width | Pause 1 = `PAUSE` blinks; width 0-3 = 31, 61, 91, 181 channels (menu 1-9-2) |
+| `:` | 2 hex digits | Cursor: channel being received; the middle one is 0F, 1E, 2D, 5A |
+| `9` | channel (2 hex digits), level 0-7 | One measurement, about 15 a second; channel `FF` clears the graph |
+
+The frequency of the control band shows at the top left, also for Band B; a memory channel's number at
+the top right.  On the LCD a channel is 6, 3, 2 or 1 dots apart and 4, 2, 1 or 1 dots wide, 3 dots high per
+level, with a mark below the base line at every 5th (31, 61) or 10th channel counted from the middle.  The
+base line is open at the cursor and at the channel being measured.
 
 ---
 
@@ -69,7 +91,7 @@ Tags `N`, `O`, `P`, and `Q` are context-sensitive — they carry different data 
 | `R` | VFO A channel/memory name | `0APRS TS ` (memory); `0CALL` (on CALL channel) (memory); blank (VFO mode) | Goes blank when leaving memory mode. Resent on every encoder pulse even when blank. |
 | `O` | VFO B display field | `0440.000  ` | Band B equivalent of `N`. Same context-sensitive encoding. |
 | `S` | VFO B channel/memory name | `0FRS 10  ` (memory); `0CALL` (on CALL channel) | Band B equivalent of `R`. |
-| `P` | VFO A memory/tone display | `0199`=ch.199; `0  1`=ch.1; `1200`=ch.200; `8 18`=tone idx 18; `P<199`=nearest ch when [F] pressed | Prefix `0`=channel 1-199 (right-justified 3 chars); prefix `1`=channel 200+ (e.g. `1200`=ch.200); prefix `8`=tone index. Goes blank in VFO mode. Per-channel state (shift, tone) updates on every encoder click in memory mode. |
+| `P` | VFO A memory/tone display | `0199`=ch.199; `0  1`=ch.1; `1200`=ch.200; `8 18`=tone idx 18; `P<199`=nearest ch when [F] pressed | First character = flags (2026-12-30): bit 0 = locked out of scans (star right of the power letter), bit 1 = unused channel (hollow marker), bit 2 = used channel (solid marker), bit 3 = the number blinks. So `0`=plain, `1`=locked out, `:`/`<`=after [F] on an empty/used channel, `8`=tone number. Then the number, right-justified in 3 characters. The head draws the name (`R`) at the left and the number at the right, above the last digits. Goes blank in VFO mode. Per-channel state (shift, tone) updates on every encoder click in memory mode. |
 | `Q` | VFO B memory/tone display | `0 39`=ch.39; `0 44`=ch.44; `8  1`=tone idx 1 | Band B equivalent of `P`. Same channel number encoding. `Q< 39` pattern when [F] pressed. |
 | `V` | Live boot-status / display text | `12           OPENING TNC` → `0`; `V12[0x06]dP          AE4GC-10[0x00]` (incoming-packet notice) → `V0` | Carries literal UI strings. Body decides text; head just renders. Also used as the **incoming-APRS-packet notification** (`V12[0x06]dP`+spaces+callsign, then `V0` clears). |
 | `@` | Band A tone mode | `0`=off, `1`=Tone, `2`=CTCSS, `3`=DCS | See Appendix A for full tone/DCS tables. |
@@ -83,14 +105,14 @@ Tags `N`, `O`, `P`, and `Q` are context-sensitive — they carry different data 
 | `E` | Band B repeater shift direction | `E0`=simplex, `E1`=+shift, `E2`=−shift | Band B equivalent of `D`. **Corrects earlier hypothesis** that `E` was a "default-range flag." Confirmed Scenario8_V1.csv. |
 | `F` | Band A REV / ASC status | `F0`=normal; `F1`=REV active (N shows offset/input freq); `F2`=ASC active (N reverts to simplex freq) | 3-state field. REV → F1; long-hold REV (ASC) → F2; cancel → F0 directly. Confirmed Scenario9 and Scenario10. |
 | `G` | Band B REV / ASC status | `G0`=normal; `G1`=REV active; `G2`=ASC active | Band B equivalent of `F`. Same 3-state encoding. Confirmed Scenario10_V1.csv. |
-| `5` | Mute status | `50`=mute OFF (normal); `52`=mute ON | Retroactively explains `50` appearing in PM recall dumps and boot state dump. Confirmed ScenarioMUTE_V1.csv. |
+| `5` | Mute and A.B.C. | `50`=both off; bit 0 = automatic band change on (`51`, `A.B.C.` below MNU); bit 1 = mute (`52`) | Retroactively explains `50` appearing in PM recall dumps and boot state dump. Confirmed ScenarioMUTE_V1.csv. |
 | `H` | Band A blink mask | `H070`, `H?30`; `H000`=nothing blinks | **Decoded 2026-12-30.** Three characters, each `0` + 4 bits, lowest group first: bit n = character n of the `N` field (after its flag) blinks. `070` = characters 4-6 (the number in `DIM   1`); `?30` = characters 0-5. |
 | `I` | Band B blink mask | `I?30`; `I000` | Same as `H`, for the `O` field. |
 | `J` | Band A RX/TX status | `J0`=squelch closed; `J1`=squelch open (signal present); `J2`=transmitting | 3-state. During TX, body also sends L tag showing TX power level. Confirmed ScenarioTX_V1.csv. |
 | `K` | Band B BUSY indicator | `K1`=squelch open; `K0`=squelch closed | Band B equivalent of `J`. |
 | `L` / `M` (look) | S / TX-power meter, Band A / B | `L30`=3 blocks, `M70`=7, `L00`=blank | First digit 0-7 = blocks lit from the left, to the right of BUSY: two thin, three medium, two tall, bottoms aligned; unlit blocks show one dot each, except at level 0, when nothing shows. Drawn whether or not BUSY shows. With `J2` the label is `ONAIR`. Confirmed 2026-12-30 by sending levels to the real head. |
 | `2` | Display state indicator | `20`=main, TNC off; `21`=main, TNC on; `22`=menu; `23`=APRS list; `2L`=position; `2N`=packet detail; `2O`=message menu; `2P`=message list; `2Q`=message; `2U`=DX list; `2W`=packet monitor | **Extended and corrected 2026-12-30.** With `20` the head blanks the whole TNC line and the "D" mark. Single-band display is bit 2 of `=`, not this tag. |
-| `0` | Power state indicator | `00`=standby (DC applied, last state OFF); `01`=powered on and active | Body checks stored last-power-state in SPI EEPROM on DC application. If last OFF → `00` (standby); head must send `[0x0D]` (power button) to trigger `01`+state dump. If last ON → `01` immediately, state dump follows ~100ms later without button press. The `[0x0D]` handshake only occurs on soft power-on via button. Confirmed powerapplied-thenpresspower.csv and powerapplied-laststatepowedon.csv. |
+| `0` | Power state indicator | `00`=standby (DC applied, last state OFF); `01`=powered on and active; a bare `0` without a value follows a PM recall and changes nothing | Body checks stored last-power-state in SPI EEPROM on DC application. If last OFF → `00` (standby); head must send `[0x0D]` (power button) to trigger `01`+state dump. If last ON → `01` immediately, state dump follows ~100ms later without button press. The `[0x0D]` handshake only occurs on soft power-on via button. Confirmed powerapplied-thenpresspower.csv and powerapplied-laststatepowedon.csv. |
 | `1` | Unknown (boot state) | `11` observed in every boot dump, after `d` tag | Payload always `1` in all captures. Appears between power-on message and mute status. Meaning unclear — possibly display layout or configuration flag. Confirmed in factory-default boot. |
 | `;` | Illumination / DIM level | `;0`=DIM OFF; `;1`=DIM level 1 (boot default); `;2`=DIM 2; `;3`=DIM 3; `;4`=DIM 4 | Confirmed Scenario17_V1.csv. DIM adjusted via [F]+[OK/CTRL]. (The boot-burst `0x80` payload is power state, not DIM — see `0x80`.) |
 | `j` | Polarity/deviation status (tentative) | `j0` observed when menu 1-3 "POSITIVE" saved | Appears in boot block. Likely deviation polarity: j0=positive, j1=negative (unconfirmed). Confirmed present ScenarioMenu1-1to1-3. |
@@ -230,9 +252,9 @@ Observed in boot dump or scenario captures; meaning not yet confirmed:
 | `1` | `1` | Boot settings block | — |
 | `[` | `0` / `1` / `4` | Boot settings block, and on change | **Data band and packet rate** (2026-12-30): bit 0 = APRS data band (menu 3-I): `[0`=A, `[1`=B; the head draws the "D" mark on that band. Bit 2 = 9600 bps (`[4` seen). Values 2 and 3 are probably the split "A:TX B:RX" / "A:RX B:TX" choices (not tested). |
 | `<` | `8` | ScenarioMenu (save of menu 1-2 LEVEL 9) | Standalone tag (distinct from `<` as payload char in P<199); fires on menu item save; meaning unclear |
-| `7` | `00` | Boot settings block | Static through TNC enable; likely APRS/packet-RX state (needs live packet) |
-| `X` | `000` | Boot settings block | Static through TNC enable; likely APRS/packet-RX state (needs live packet) |
-| `Y` | `000` | Boot | Static through TNC enable; likely APRS/packet-RX state (needs live packet) |
+| `7` | `00` / `50` | Boot, PM recall | **Programmable memory in use** (2026-12-30): first digit 1-5 = PM channel, shown as `PM5` top right, 0 = none. Second digit 0 with the marker in front of `PM`; `1` was seen once, probably AUTO PM STORE off. |
+| `X` | `000` | Boot, tone scan | **Blink mask of the name `R`** (2026-12-30), coded as in `H`: `??3` = all of `CT SCAN `. |
+| `Y` | `000` | Boot, tone scan | Blink mask of the name `S` (Band B), as `X`. |
 | ~~`6`~~ | — | — | **RESOLVED — see confirmed tags: `6` = TNC status** (`6001` fired when TNC opened, 2026-07-04) |
 | ~~`m`~~ | — | — | **RESOLVED — see confirmed tags: `m` = TNC status** (`m00` fired when TNC opened, 2026-07-04) |
 
