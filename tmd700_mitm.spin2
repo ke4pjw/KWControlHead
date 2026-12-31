@@ -149,6 +149,7 @@ con { injection API -- P2-originated frames, to the deck or to the head }
 
   KEY_FIRST = $81                                             ' button codes accepted by key()
   KEY_LAST  = $9E
+  KEY_DEMO  = $A7                                             ' [F] ($87) held at power-on (|$20)
   KEY_END   = $B0                                             ' end-of-burst marker after a button
 
 pub power(on) : ok | c, w, t, ^rxframe f
@@ -187,6 +188,14 @@ pub key(code) : ok
     return false
   if inject_body(code, 0, 0)
     return inject_body(KEY_END, 0, 0)
+
+
+pub demo_key() : ok
+
+  '' What the head sends when [F] is held at power-on: switches demo mode on or off.  The deck
+  '' remembers it over a power-off, and answers e1 / e0.
+
+  return inject_body(KEY_DEMO, 0, 0)
 
 
 pub tune(step) : ok

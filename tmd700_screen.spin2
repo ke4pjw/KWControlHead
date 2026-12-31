@@ -130,6 +130,25 @@ pub demo_on() : r
   return (byte[tag("e")] == "1") and (byte[tag("0")] == "1") and not splash
 
 
+pub demo_asked() : r
+
+  '' TRUE while the deck asks for demo mode, greeting or not.
+
+  return byte[tag("e")] == "1"
+
+
+pub only_pwr()
+
+  '' Add the PWR key to a picture drawn by someone else; no other key can be touched.
+
+  p_soft := @k_none
+  sides := false
+  lefts := 0
+  rights := 0
+  p_extra := 0
+  side_key(1, 0, LB_PWR)
+
+
 pub large_font() : p
 
   '' 8 x 12 dot characters, starting at " ".
@@ -184,6 +203,8 @@ pub feed(p, len) | t, i
     if (byte[p][1] == "1") and (byte[tag("0")] <> "1")         ' just switched on: greeting first
       splash := true
       t_splash := getms()
+    elseif byte[p][1] <> "1"                                   ' off: the next start says e1 again if demo is on
+      byte[tag("e")] := 0
 
   if (t == "b") and (len == 5) and byte[tag("b")][4]            ' short form: same menu item, only its value changes
     bytemove(tag("b"), p + 1, 4)                             ' so keep focus and cursor

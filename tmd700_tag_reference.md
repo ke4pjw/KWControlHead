@@ -155,7 +155,7 @@ This unifies the previously-listed long-holds and the new codes: `0x99`=REV long
 | `0x8D` in lists/editors | (seventh label) | CLR in the text editor and APRS/DX lists; POS in messages | CLR confirmed in the text editor only 2026-12-30; it clears the field without saving. |
 | `0x85` / `0x83` in lists | 5↑ / 5↓ | Jump five entries | Confirmed 2026-12-30. |
 | after `0x97` (long [F], mode `42`) | | `0x88` LIST, `0x89` P.MON, `0x8A` BCON (**transmits**), `0x8B` MSG, `0x8C` POS, `0x84` TNC, `0x82` DX | Confirmed 2026-12-30 except BCON (label only). |
-| `0xA7` | F held at power-on | Enter DEMO mode | Sent once, immediately after the power-on handshake, when `[F]` is held down while powering on the head. Body replies `e1` (demo active). Encoding: `0xA7 = 0x87 ([F]) \| 0x20` — the head flags the F-held-at-boot condition with a distinct variant of the normal `[F]` code. Confirmed 2026-07-04 via P2 MITM. |
+| `0xA7` | F held at power-on | Switch DEMO mode on or off | Sent once, immediately after the power-on handshake, when `[F]` is held down while powering on the head. Body replies `e1` (demo active). Encoding: `0xA7 = 0x87 ([F]) \| 0x20` — the head flags the F-held-at-boot condition with a distinct variant of the normal `[F]` code. Confirmed 2026-07-04 via P2 MITM. **2026-12-30:** it is an on/off switch: `e1` when it turns demo on, `e0` when it turns it off. The deck remembers demo mode over a power-off and sends `e1` again in the boot dump (nothing when demo is off). It also accepts `0xA7` at any time while running, without a restart. |
 | `?` | PM | Unknown keycode | Unknown |
 | `?` | MNU | Unknown keycode | Unknown |
 | `0xB0` | End-of-burst marker | Sent at close of every button-press burst | Not a button — constant structural byte. |

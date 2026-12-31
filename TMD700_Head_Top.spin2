@@ -19,6 +19,7 @@
 ''                       display only, until the deck next sends that tag.  \hh = byte in hex
 ''     BG hhhh           try a background colour (RGB565) on the display; lasts until reset
 ''     TAP xxx yyy       act as if the display were touched at x,y (decimal)
+''     HOLD xxx yyy      the same, as a long press
 ''   Each command is answered with "CMD <text> -> ok / FAILED / rejected".
 ''
 '' =================================================================================================
@@ -38,6 +39,8 @@ con
   INK      = lcd.BLACK                                         ' display colours: dark on amber, like the radio
   PAPER    = $FBC0                                             ' RGB565 orange: red 31, green 30, blue 0
   BLINK_MS = 400
+  DEMO_WAIT_MS  = 600                                          ' power-on: the deck reports e1 within 0.2 s
+  DEMO_RETRY_MS = 1_000
   HOLD_MS  = 930                                               ' long press adds $10 to the keycode
   SETTLE_MS = 30                                               ' contact this long before the position is read
   LIFT_MS  = 60                                                ' released this long = finger is up (pen contacts chatter)
@@ -66,6 +69,7 @@ var
   long  powered
   long  t_state, t_down, t_last, t_key, t_x, t_y                         ' touch: 0 idle, 1 settling, 2 key held, 3 done
   long  colours                                                ' fg << 16 | bg in use
+  long  want_demo, demo_tries, t_demo                          ' demo mode wanted; switch attempts left; next one
   long  shown_test                                             ' redraw after a SHOW command
 
 
@@ -106,14 +110,16 @@ pub main() | p, alive, dirty, blink, t_blink
       set_colours()
     if dirty and not mitm.frame_avail()                        ' draw once a burst has been taken in
       dirty := false
-      if demo.road()                                           ' the touch keys stay as they were
+      if demo.road()
         demo.draw(scr.buffer(), scr.large_font())
+        scr.only_pwr()
       else
         scr.draw(blink)
       if LCD_ON
         show_lcd()
     if LCD_ON
       check_touch()
+    check_demo()
 
 
 pri take_frame(^mitm.rxframe pf) : changed
@@ -123,8 +129,38 @@ pri take_frame(^mitm.rxframe pf) : changed
   if (pf.dir == mitm.DIR_BODY) and not (pf.attr & (mitm.ATTR_KEEPALIVE | mitm.ATTR_CR))
     scr.feed(@pf.payload, pf.len)
     if pf.payload[0] == "0"
-      powered := pf.payload[1] == "1"
+      if pf.payload[1] <> "1"
+        powered := false
+        want_demo := false
+      elseifnot powered
+        powered := true
+        set_demo(DEMO_WAIT_MS)                                 ' once the deck has said whether demo is on
     return true
+  if (pf.dir == mitm.DIR_HEAD) and (pf.payload[0] == mitm.KEY_DEMO)
+    demo_tries := 0                                            ' [F] held on the real head: its choice counts
+
+
+pri set_demo(wait)
+
+  '' Have check_demo() bring the deck to want_demo, wait ms from now.
+
+  demo_tries := 3
+  t_demo := getms() + wait
+
+
+pri check_demo()
+
+  '' The deck only has an on/off switch for demo mode and remembers it when powered off, so look
+  '' at what it reports and switch only when that is wrong.  Without a long press of PWR,
+  '' want_demo is FALSE: every power-on leaves demo mode.
+
+  if demo_tries and ((getms() - t_demo) >= 0)
+    if scr.demo_asked() == want_demo
+      demo_tries := 0
+    else
+      demo_tries--
+      t_demo := getms() + DEMO_RETRY_MS
+      term.fstr1(string("DEMO switch -> %s\r\n"), mitm.demo_key() ? string("ok") : string("FAILED"))
 
 
 pri set_colours() | c, fg, bg
@@ -186,7 +222,7 @@ pri check_touch() | now, x, y
             t_x := x
             t_y := y
             t_state := 2
-      2 : if (now - t_down) >= HOLD_MS and t_key and (t_key <> scr.KEY_PWR)
+      2 : if (now - t_down) >= HOLD_MS and t_key
             touch_press(t_key | $10)
             t_state := 3
   elseif t_state and ((now - t_last) >= LIFT_MS)
@@ -206,7 +242,14 @@ pri touch_press(k) | ok
 pri press(k) : ok
 
   if k == scr.KEY_PWR
+    want_demo := false
     return mitm.power(not powered)
+  if k == scr.KEY_PWR | $10                                    ' held: demo mode, from off or on
+    want_demo := true
+    if powered
+      set_demo(0)
+      return true
+    return mitm.power(true)
   if k
     return mitm.key(k)
 
@@ -279,6 +322,10 @@ pri run_cmd() | ok, a, b
     ok := mitm.inject_head(cmd[5], @cmd + 6, cmdlen - 6)
     scr.feed(@cmd + 5, cmdlen - 5)
     shown_test := true
+  elseif (cmdlen == 12) and prefix(string("HOLD ")) and ((a := dec3(5)) >= 0) and ((b := dec3(9)) >= 0)
+    a := scr.touch_key(a, b)
+    term.fstr1(string("HOLD key %d\r\n"), a)
+    ok := a ? press(a | $10) : false
   elseif (cmdlen == 11) and prefix(string("TAP ")) and ((a := dec3(4)) >= 0) and ((b := dec3(8)) >= 0)
     a := scr.touch_key(a, b)
     term.fstr1(string("TAP key %d\r\n"), a)
