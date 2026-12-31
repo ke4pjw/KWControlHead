@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Display wiring: 3.5" ILI9486 board to P2</title>
+<style>
+  body { margin: 0; padding: 20px; background: #fff; color: #1b1b1b; font: 15px/1.4 "Segoe UI", Arial, sans-serif; }
+  main { max-width: 920px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  p { margin: 4px 0 12px; }
+  table { border-collapse: collapse; margin: 0 0 18px; } th, td { border: 1px solid #90a4ae; padding: 5px 14px; text-align: left; } th { background: #eceff1; } td:nth-child(-n+2) { font-weight: 700; }
+  svg { width: 100%; height: auto; display: block; }
+  text { font-family: "Segoe UI", Arial, sans-serif; }
+</style>
+</head>
+<body>
+<main>
+<h1>Display board to P2</h1>
+<p>The 26-pin socket on the back of the display, turned as in the seller's pinout photo. The <b>odd</b> row is the one nearest the chips; pins 25 and 26 are at the R1/R2 end. Connect only the coloured pins.</p>
+<table><tr><th>P2 side</th><th>Display header pin</th><th>Signal</th></tr><tr><td>GND</td><td>6 and 9</td><td>ground: connect first</td></tr><tr><td>P8</td><td>23</td><td>SCK, clock</td></tr><tr><td>P9</td><td>19</td><td>MOSI, data to display and touch</td></tr><tr><td>P10</td><td>21</td><td>MISO, data from touch</td></tr><tr><td>P11</td><td>24</td><td>display select</td></tr><tr><td>P12</td><td>18</td><td>display data / command</td></tr><tr><td>P13</td><td>22</td><td>display reset</td></tr><tr><td>P14</td><td>26</td><td>touch select</td></tr><tr><td>P15</td><td>11</td><td>touch interrupt</td></tr><tr><td>5V supply</td><td>2</td><td>power: connect last</td></tr></table>
+<svg id="d" viewBox="0 0 920 640" role="img" aria-label="26-pin display header with the P2 pin for each used pin"></svg>
+<script>
+  // header pin: [P2 connection, signal, colour, check first]
+  const use = {
+    2:  ['5V supply', 'power in, about 130 mA', '#c62828'],
+    6:  ['GND', 'common with P2 and supply', '#222'],
+    9:  ['GND', 'second ground wire to P2', '#222'],
+    11: ['P15', 'touch interrupt', '#6a1b9a'],
+    18: ['P12', 'display data / command', '#1565c0'],
+    19: ['P9', 'MOSI, data to display and touch', '#2e7d32'],
+    21: ['P10', 'MISO, data from touch', '#2e7d32'],
+    22: ['P13', 'display reset', '#1565c0'],
+    23: ['P8', 'SCK, clock', '#2e7d32'],
+    24: ['P11', 'display select', '#1565c0'],
+    26: ['P14', 'touch select', '#6a1b9a']
+  };
+  const note = { 1: '3.3V: leave open', 17: '3.3V: leave open', 4: '5V, joined to pin 2', 14: 'GND', 20: 'GND', 25: 'GND' };
+  const svg = document.getElementById('d'), NS = 'http://www.w3.org/2000/svg';
+  const add = (n, a, t) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); if (t !== undefined) e.textContent = t; svg.appendChild(e); return e; };
+  add('rect', { x: 402, y: 14, width: 116, height: 612, rx: 6, fill: '#263238' });
+  for (let r = 0; r < 13; r++) {
+    const y = 42 + r * 46;
+    for (const side of [0, 1]) {                       // 0 = left column (even), 1 = right (odd)
+      const pin = r * 2 + (side ? 1 : 2), x = side ? 488 : 432, u = use[pin];
+      add('rect', { x: x - 19, y: y - 16, width: 38, height: 32, rx: 4, fill: u ? u[2] : '#546e7a' });
+      add('text', { x, y: y + 5, 'text-anchor': 'middle', 'font-size': 15, 'font-weight': 700, fill: '#fff' }, pin);
+      const d = side ? 1 : -1, edge = side ? 518 : 402;
+      if (u) {
+        add('line', { x1: edge, y1: y, x2: edge + d * 34, y2: y, stroke: u[2], 'stroke-width': 4 });
+        const bx = side ? edge + 34 : edge - 34 - 92;
+        add('rect', { x: bx, y: y - 17, width: 92, height: 34, rx: 6, fill: '#fff', stroke: u[2], 'stroke-width': 3 });
+        add('text', { x: bx + 46, y: y + 6, 'text-anchor': 'middle', 'font-size': u[0].length > 4 ? 15 : 18, 'font-weight': 700, fill: u[2] }, u[0]);
+        const tx = side ? bx + 102 : bx - 10, a = side ? 'start' : 'end';
+        add('text', { x: tx, y: u[3] ? y - 2 : y + 5, 'text-anchor': a, 'font-size': 14, fill: '#1b1b1b' }, u[1]);
+        if (u[3]) add('text', { x: tx, y: y + 15, 'text-anchor': a, 'font-size': 12, 'font-weight': 700, fill: '#b71c1c' }, 'confirm in check 2 first');
+      } else if (note[pin]) {
+        add('text', { x: edge + d * 10, y: y + 5, 'text-anchor': side ? 'start' : 'end', 'font-size': 13, fill: '#607d8b' }, note[pin]);
+      }
+    }
+  }
+</script>
+</main>
+</body>
+</html>

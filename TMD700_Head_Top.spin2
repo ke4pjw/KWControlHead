@@ -17,6 +17,7 @@
 ''                       skipped), then "FB END <lines>"
 ''     SHOW <frame>      send a deck frame (tag + text) to the real head and to our screen;
 ''                       display only, until the deck next sends that tag.  \hh = byte in hex
+''     BG hhhh           try a background colour (RGB565) on the display; lasts until reset
 ''     TAP xxx yyy       act as if the display were touched at x,y (decimal)
 ''   Each command is answered with "CMD <text> -> ok / FAILED / rejected".
 ''
@@ -33,11 +34,13 @@ con
   LINE_MAX = 640
   CMD_MAX  = 120
 
-  LCD_ON   = FALSE                                             ' TRUE once the ILI9486 board is wired (pins: see driver)
+  LCD_ON   = TRUE                                              ' FALSE = no display attached
   INK      = lcd.BLACK                                         ' display colours: dark on amber, like the radio
-  PAPER    = $FD40
+  PAPER    = $FBC0                                             ' RGB565 orange: red 31, green 30, blue 0
   BLINK_MS = 400
   HOLD_MS  = 930                                               ' long press adds $10 to the keycode
+  SETTLE_MS = 30                                               ' contact this long before the position is read
+  LIFT_MS  = 60                                                ' released this long = finger is up (pen contacts chatter)
   BAND_H   = 16                                                ' rows compared/sent at a time
 
 
@@ -60,6 +63,7 @@ var
   long  n_idle
   long  shown[scr.FB_BYTES / 4]                                ' what the LCD currently shows
   long  powered
+  long  t_state, t_down, t_last, t_key                         ' touch: 0 idle, 1 settling, 2 key held, 3 done
   long  shown_test                                             ' redraw after a SHOW command
 
 
@@ -72,6 +76,7 @@ pub main() | p, alive, dirty, blink, t_blink
     lcd.setFGcolor(INK)
     lcd.setBGcolor(PAPER)
     lcd.clearScreen()
+    lcd.Put_TS_CalibData(@touch_cal)
 
   term.tstart(PC_BAUD)
   term.fstr0(string("TM-D700 remote (monitor + injection) ready\r\n"))
@@ -114,6 +119,14 @@ pri take_frame(^mitm.rxframe pf) : changed
     return true
 
 
+pri repaint() | i
+
+  '' Make every part of the display count as changed.
+
+  repeat i from 0 to scr.FB_BYTES / 4 - 1
+    shown[i] := !long[scr.buffer()][i]
+
+
 pri show_lcd() | y, i, lo, hi, p, q
 
   '' Send only what changed: per band of rows, the span of longs that differ.
@@ -132,20 +145,34 @@ pri show_lcd() | y, i, lo, hi, p, q
       lcd.blitFB(@shown, scr.ROW_BYTES, lo * 32, y, (hi - lo + 1) * 32, BAND_H)
 
 
-pri check_touch() | x, y, k, t
+pri check_touch() | now, x, y
 
-  '' One press = one key; holding past HOLD_MS sends the long-press code instead.
+  '' Called every pass; never waits.  A key is sent when the finger lifts, or as its long-press
+  '' code once held for HOLD_MS.
 
-  ifnot lcd.Touched()
-    return
-  x, y := lcd.Get_TS_XY()
-  k := scr.touch_key(x, y)
-  t := getms()
-  repeat while lcd.Touched() and ((getms() - t) < HOLD_MS)
-  if k and lcd.Touched() and (k <> scr.KEY_PWR)
-    k |= $10
-  press(k)
-  lcd.Wait_for_untouch()
+  now := getms()
+  if lcd.Touched()
+    t_last := now
+    case t_state
+      0 : t_state := 1
+          t_down := now
+      1 : if (now - t_down) >= SETTLE_MS
+            x, y := lcd.Get_TS_XY()
+            t_key := scr.touch_key(x, y)
+            t_state := 2
+      2 : if (now - t_down) >= HOLD_MS and t_key and (t_key <> scr.KEY_PWR)
+            touch_press(t_key | $10)
+            t_state := 3
+  elseif t_state and ((now - t_last) >= LIFT_MS)
+    if (t_state == 2) and t_key
+      touch_press(t_key)
+    t_state := 0
+
+
+pri touch_press(k) | ok
+
+  ok := press(k)
+  term.fstr2(string("TOUCH key %x -> %s\r\n"), k, ok ? string("ok") : string("FAILED"))
 
 
 pri press(k) : ok
@@ -228,6 +255,11 @@ pri run_cmd() | ok, a, b
     a := scr.touch_key(a, b)
     term.fstr1(string("TAP key %d\r\n"), a)
     ok := press(a)
+  elseif (cmdlen == 7) and prefix(string("BG ")) and ((a := hex2(3)) >= 0) and ((b := hex2(5)) >= 0)
+    lcd.setBGcolor((a << 8) | b)
+    repaint()
+    shown_test := true
+    ok := true
   elseif (cmdlen == 6) and prefix(string("KEY ")) and ((a := hex2(4)) >= 0)
     ok := mitm.key(a)
   elseif (cmdlen == 10) and prefix(string("KNOB ")) and (cmd[7] == " ") and ((a := hex2(5)) >= 0) and ((b := hex2(8)) >= 0)
@@ -325,3 +357,8 @@ pri show_frame(^mitm.rxframe pf) | i, c, gap, BYTE tmp[16]
       strs.append_char(@linebuf, "]")
 
   term.fstr1(string("%s\r\n"), @linebuf)
+
+
+dat { touch calibration: LCD_Test_Top prints it (offx, offy, divx, divy) }
+
+touch_cal long  3_740, 302, -3_613, 3_581

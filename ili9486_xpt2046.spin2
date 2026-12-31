@@ -47,19 +47,19 @@
 CON
 
 '' +--------------------------------------------------------------------------+
-'' |  PIN ASSIGNMENT -- PLACEHOLDERS (P16..P23), not yet wired.               |
-'' |  Header pin numbers are the standard layout for this board design; the   |
-'' |  vendor's table disagrees on header pins 11/22 -- VERIFY WITH A METER.   |
+'' |  PIN ASSIGNMENT (P8..P15).                                                |
+'' |  Header pins 11 (touch IRQ) and 24 (LCD_CS, which also resets the word    |
+'' |  counter) checked with a meter 2026-12-30.  See display_wiring.html.      |
 '' |  Rule: SCK must be within +/-3 pins of MOSI and of MISO (smart-pin B).   |
 '' +--------------------------------------------------------------------------+
-  PIN_SCK               = 16    {O}     ' header 23  SCLK    (LCD + touch, shared)
-  PIN_MOSI              = 17    {O}     ' header 19  MOSI    (LCD + touch, shared)
-  PIN_MISO              = 18    {I}     ' header 21  MISO    (touch only)
-  PIN_CS                = 19    {O}     ' header 24  LCD_CS  (CE0)
-  PIN_DC                = 20    {O}     ' header 18  LCD_RS  (0=command, 1=data)
-  PIN_RST               = 21    {O}     ' header 22  LCD reset              (verify)
-  PIN_TCS               = 22    {O}     ' header 26  TP_CS   (CE1)
-  PIN_TIRQ              = 23    {I}     ' header 11  TP_IRQ  pen-down, active low (verify)
+  PIN_SCK               = 8     {O}     ' header 23  SCLK    (LCD + touch, shared)
+  PIN_MOSI              = 9     {O}     ' header 19  MOSI    (LCD + touch, shared)
+  PIN_MISO              = 10    {I}     ' header 21  MISO    (touch only)
+  PIN_CS                = 11    {O}     ' header 24  LCD_CS  (CE0)
+  PIN_DC                = 12    {O}     ' header 18  LCD_RS  (0=command, 1=data)
+  PIN_RST               = 13    {O}     ' header 22  LCD reset
+  PIN_TCS               = 14    {O}     ' header 26  TP_CS   (CE1)
+  PIN_TIRQ              = 15    {I}     ' header 11  TP_IRQ  pen-down, active low
 
   LCD_SCK_HZ            = 10_000_000    ' LCD clock (Pi drivers run these boards at 16-32 MHz)
   TOUCH_SCK_HZ          =  2_000_000    ' XPT2046 clock (max ~2.5 MHz)

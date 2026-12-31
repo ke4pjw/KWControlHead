@@ -7,7 +7,7 @@
 ''   Author.... Terry (KE4PJW) / ke4pjw  --  built with Claude Code
 ''   Target.... P2, spinc.exe  (-d for the DEBUG output)
 ''
-''   Pins: set PIN_* in ili9486_xpt2046.spin2 (placeholders P16..P23 until wired).
+''   Pins: P8..P15, set by PIN_* in ili9486_xpt2046.spin2; wiring in display_wiring.html.
 ''
 ''   What you should see:
 ''     1. 8 colour bars across the top: WHITE YELLOW CYAN GREEN MAGENTA RED BLUE BLACK

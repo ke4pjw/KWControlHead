@@ -3,6 +3,7 @@ param(
   [string]$Name = "frame.jpg",
   [string]$Match = "C920",
   [int]$WarmupMs = 4000,
+  [int]$Exposure = 1,                                     # -11 (dark) .. -2 locks the exposure; 1 = auto
   [int]$Focus = -1,                                      # 0-250 locks the focus (20 = sharp on the bench); -1 = auto
   [switch]$Rotate180,
   [string]$Crop = "",                                   # "x,y,w,h" in the (rotated) image
@@ -46,6 +47,7 @@ try {
     if ($Focus -ge 0) { $null = $ctl.Focus.TrySetAuto($false); "focus ${Focus}: $($ctl.Focus.TrySetValue($Focus))" }
     else { "autofocus: $($ctl.Focus.TrySetAuto($true))" }
   } catch { "focus: n/a" }
+  try { if ($Exposure -le 0) { $null = $ctl.Exposure.TrySetAuto($false); "exposure ${Exposure}: $($ctl.Exposure.TrySetValue($Exposure))" } else { $null = $ctl.Exposure.TrySetAuto($true) } } catch { "exposure: n/a" }
   # Low-lag capture keeps the camera streaming, so auto-exposure and autofocus can settle
   $null = [Windows.Media.Capture.LowLagPhotoCapture, Windows.Media.Capture, ContentType=WindowsRuntime]
   $null = [Windows.Media.Capture.CapturedPhoto, Windows.Media.Capture, ContentType=WindowsRuntime]

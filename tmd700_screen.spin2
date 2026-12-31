@@ -262,7 +262,8 @@ pri draw_status() | p
     if byte[p][0] and ((byte[p][0] <> "0") or (byte[p][1] <> "0"))
       glyph(196, 4, G_PAGE, 2, 2)
       text(208, 4, p, 2, 2, 2)
-  text(248, 4, (byte[tag("[")] & 4) ? string("9600") : string("1200"), 4, 2, 2)
+  p := byte[tag("2")]
+  text((p == "3" or p == "U") ? 248 : 368, 4, (byte[tag("[")] & 4) ? string("9600") : string("1200"), 4, 2, 2)
 
 
 pri tnc_on() : yes
@@ -272,25 +273,24 @@ pri tnc_on() : yes
   return byte[tag("2")] <> "0"
 
 
-pri draw_main(blink) | e, m, popup
+pri draw_main(blink) | e, m, i, popup
 
   m := byte[tag("4")]
-  popup := (m == "C") and (byte[tag("T")] == "1")
+  popup := byte[tag("T")] == "1"
   e := byte[tag("=")] & 7                                      ' bit0 PTT on B, bit1 CTRL on B, bit2 single
 
-  if popup
-    text(BAND_AX, 40, tag("T") + 2, 11, 2, 3)                  ' 4 lines of 11 columns
-    text(BAND_AX, 76, tag("T") + 13, 11, 2, 3)
-    text(BAND_AX, 112, tag("T") + 24, 11, 2, 3)
-    text(BAND_AX, 148, tag("T") + 35, 11, 2, 3)
+  if m == "C"                                                 ' popup keys; the text comes and goes with tag T
     p_soft := @k_popup
   else
     main_keys(m)
-    if byte[tag("V")] == "1"                                   ' notice (OPENING TNC, packet heard)
-      text(BAND_AX, 112, tag("V") + 2, 11, 2, 3)
-      text(BAND_AX, 148, tag("V") + 13, 11, 2, 3)
-    elseif ((e & 4) == 0) or ((e & 1) == 0)
-      draw_band(BAND_AX, 0, e, blink)
+
+  if popup
+    repeat i from 0 to 3                                       ' 4 lines of 11 columns
+      text(30, 36 + i * 48, tag("T") + 2 + i * 11, 11, 3, 4)
+    if blink and byte[tag("T")][2] == G_RIGHT
+      glyph(30, 36, G_RIGHT, 3, 4)                             ' (drawn twice = erased: the marker blinks)
+  elseif ((e & 4) == 0) or ((e & 1) == 0)
+    draw_band(BAND_AX, 0, e, blink)
 
   if ((e & 4) == 0) or (e & 1)
     draw_band(BAND_BX, 1, e, blink)
@@ -329,9 +329,23 @@ pri main_keys(m)
   sides := true
 
 
-pri draw_band(x, b, e, blink) | p, i, c, gx, n, mask, fy, tall
+pri draw_notice(blink) | i, x, y, p
 
-  '' One band.  b = 0 for A, 1 for B; the tag letters come in A/B pairs.
+  '' Short notice above the Band A frequency (OPENING TNC, packet heard): 2 lines of 11 columns.
+
+  p := tag("V") + 2
+  repeat i from 0 to 21
+    ifnot byte[p][i]
+      return
+    x := BAND_AX + (i // 11) * 16
+    y := (i < 11) ? 34 : 84
+    ifnot (byte[p][i] == G_RIGHT) and blink
+      glyph(x, y, byte[p][i], 2, 3)
+
+
+pri band_header(x, b, e, blink) | p, c
+
+  '' PTT / control, tone, shift, reverse, power; then memory channel and name.
 
   if (e & 1) == b
     boxed(x, 30, string("PTT"), 3)
@@ -354,16 +368,26 @@ pri draw_band(x, b, e, blink) | p, i, c, gx, n, mask, fy, tall
   case c
     "1" : glyph(x + 132, 30, "R", 2, 2)
     "2" : text(x + 112, 30, string("ASC"), 3, 2, 2)
-  c := byte[tag("[")] & 3                                      ' data band: 0 = A, 1 = B (2, 3 = split, unverified)
-  if tnc_on() and ((c == b) or (c >= 2))
-    boxed(x + 156, 56, string("D"), 1)
-
   p := tag(b ? "Q" : "P")                                      ' memory channel (after [F]: marker, blinking) and name
   if byte[p][0] == "<"
     glyph(x + 36, 84, G_RIGHT, 2, 3)
   if byte[p][0] <> "8" and not ((byte[p][0] == "<") and blink) ' "8" = tone number, not shown
     text(x, 84, p + 1, 3, 2, 3)
   text(x + 48, 84, tag(b ? "S" : "R") + 1, 9, 2, 3)
+
+
+pri draw_band(x, b, e, blink) | p, i, c, gx, n, mask, fy, tall
+
+  '' One band.  b = 0 for A, 1 for B; the tag letters come in A/B pairs.
+
+  if (b == 0) and (byte[tag("V")] == "1")
+    draw_notice(blink)
+  else
+    band_header(x, b, e, blink)
+
+  c := byte[tag("[")] & 3                                      ' data band: 0 = A, 1 = B (2, 3 = split, unverified)
+  if tnc_on() and ((c == b) or (c >= 2))
+    boxed(x + 156, 56, string("D"), 1)
 
   tall := (e & 1) == b or ((e >> 1) & 1) == b                  ' taller digits on a band with PTT or control
   fy := tall ? 124 : 134                                       ' (same baseline, 184)
