@@ -49,6 +49,7 @@ obj
   mitm : "tmd700_mitm"
   strs : "jm_strings"
   scr  : "tmd700_screen"
+  demo : "tmd700_demo"
   lcd  : "ili9486_xpt2046"
   term : "jm_fullduplexserial"                                ' buffered serial to the PC
 
@@ -64,6 +65,7 @@ var
   long  shown[scr.FB_BYTES / 4]                                ' what the LCD currently shows
   long  powered
   long  t_state, t_down, t_last, t_key, t_x, t_y                         ' touch: 0 idle, 1 settling, 2 key held, 3 done
+  long  colours                                                ' fg << 16 | bg in use
   long  shown_test                                             ' redraw after a SHOW command
 
 
@@ -99,9 +101,15 @@ pub main() | p, alive, dirty, blink, t_blink
       t_blink += BLINK_MS
       blink := not blink
       dirty := true
+    if demo.tick(scr.demo_on())
+      dirty := true
+      set_colours()
     if dirty and not mitm.frame_avail()                        ' draw once a burst has been taken in
       dirty := false
-      scr.draw(blink)
+      if demo.road()                                           ' the touch keys stay as they were
+        demo.draw(scr.buffer(), scr.large_font())
+      else
+        scr.draw(blink)
       if LCD_ON
         show_lcd()
     if LCD_ON
@@ -117,6 +125,22 @@ pri take_frame(^mitm.rxframe pf) : changed
     if pf.payload[0] == "0"
       powered := pf.payload[1] == "1"
     return true
+
+
+pri set_colours() | c, fg, bg
+
+  '' Colours for the demo's brightness and night scenes; the normal ones when it is not running.
+
+  fg := INK
+  bg := long[@dimmed][demo.level()]
+  if demo.night()
+    fg, bg := bg, fg
+  c := fg << 16 | bg
+  if LCD_ON and (c <> colours)
+    colours := c
+    lcd.setFGcolor(fg)
+    lcd.setBGcolor(bg)
+    repaint()
 
 
 pri repaint() | i
@@ -361,6 +385,11 @@ pri show_frame(^mitm.rxframe pf) | i, c, gap, BYTE tmp[16]
       strs.append_char(@linebuf, "]")
 
   term.fstr1(string("%s\r\n"), @linebuf)
+
+
+dat { display colours by backlight level, off .. full }
+
+dimmed    long  $3A08, $5961, $79E0, $B2A0, PAPER
 
 
 dat { touch calibration: LCD_Test_Top prints it (offx, offy, divx, divy) }

@@ -123,6 +123,20 @@ pub buffer() : p
   return @fb
 
 
+pub demo_on() : r
+
+  '' TRUE while the deck asks for demo mode (e1), once the greeting is over.
+
+  return (byte[tag("e")] == "1") and (byte[tag("0")] == "1") and not splash
+
+
+pub large_font() : p
+
+  '' 8 x 12 dot characters, starting at " ".
+
+  return @font_l
+
+
 pub feed(p, len) | t, i
 
   '' Store one deck frame: p -> tag + payload.

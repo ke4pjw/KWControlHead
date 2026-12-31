@@ -1,0 +1,252 @@
+'' =================================================================================================
+''
+''   File....... tmd700_demo.spin2
+''   Purpose.... The TM-D700's demo mode: a car on a road with oncoming traffic and KENWOOD passing
+''              by, by day and by night, with the normal screen and a dimming cycle in between.
+''              No I/O: the caller asks what to show, and in which brightness.
+''   Author.... Terry (KE4PJW) / ke4pjw  --  built with Claude Code
+''   Target.... P2, spinc.exe   (no library deps)
+''
+''   USAGE:
+''     changed := demo.tick(on)             ' every pass; on = demo wanted.  TRUE = redraw needed
+''     if demo.road()                       ' TRUE = draw the road, FALSE = the normal screen
+''       demo.draw(p_fb, p_font)            ' 480x320 1-bit buffer; 8x12 font starting at " "
+''     demo.night()                         ' TRUE = light on dark
+''     demo.level()                         ' backlight 4 (full) .. 0 (off)
+''
+''   Drawings, positions and times are taken dot for dot from photos and a film of the real head:
+''     day road 6.3 s, normal screen 5.1 s, night road 6.55 s, normal screen (inverted) 5.1 s.
+''   The real LCD is 196 dots wide.  At 3 pixels a dot 160 fit here, so the edges are cut off.
+''
+'' =================================================================================================
+
+
+con
+
+  STEP_MS   = 131                                              ' one movement of the picture
+  DAY_STEPS = 48
+  NIGHT_STEPS = 50
+  OFF_MS    = 600                                              ' normal screen: light off, then
+  DIM_MS    = 500                                              '   levels 4 3 2 1 0 4 3 2 1
+  MAIN_MS   = OFF_MS + 9 * DIM_MS
+  DAY_MS    = DAY_STEPS * STEP_MS
+  NIGHT_MS  = NIGHT_STEPS * STEP_MS
+  CYCLE_MS  = DAY_MS + NIGHT_MS + 2 * MAIN_MS
+
+  ROW_BYTES = 60
+  FB_BYTES  = ROW_BYTES * 320
+  DOT       = 3                                                ' pixels per LCD dot
+  COLS      = 480 / DOT
+  LEFT      = 9                                                ' first LCD column shown
+  TOP_Y     = 71                                               ' y of LCD row 0
+
+  CAR_ROWS  = 14
+  BEAM_ROWS = 12
+  BEAM_COLS = 30
+
+
+var
+
+  long  running
+  long  t0
+  long  state                                                  ' everything that decides the picture
+  long  r_road, r_night, r_level, r_step
+  long  p_buf
+
+
+pub tick(on) : changed | t, s
+
+  '' Work out where the demo is.
+
+  if not on
+    changed := running
+    running := false
+    r_road := false
+    r_night := false
+    r_level := 4
+    return
+
+  if not running
+    running := true
+    t0 := getms()
+    state := -1
+  repeat while (t := getms() - t0) >= CYCLE_MS
+    t0 += CYCLE_MS
+
+  r_night := t >= DAY_MS + MAIN_MS
+  if r_night
+    t -= DAY_MS + MAIN_MS
+  s := r_night ? NIGHT_MS : DAY_MS
+  r_road := t < s
+  if r_road
+    r_step := t / STEP_MS
+    r_level := 4
+  else
+    t -= s + OFF_MS
+    r_step := 0
+    r_level := (t < 0) ? 0 : 4 - (t / DIM_MS) // 5
+  s := (r_night & 1) << 16 | (r_road & 1) << 15 | r_level << 8 | r_step
+  changed := s <> state
+  state := s
+
+
+pub road() : r
+
+  return r_road
+
+
+pub night() : r
+
+  return r_night
+
+
+pub level() : r
+
+  return r_level
+
+
+pub draw(p_fb, p_font) | n, x, y, i
+
+  '' The road scene at the current step.
+
+  p_buf := p_fb
+  n := r_step
+  longfill(p_fb, 0, FB_BYTES / 4)
+
+  x := long[@sway][(n + 1) & 3]                                ' our car sways and bounces
+  y := long[@bounce][(n + 4) // 5]
+  bitmap(71 + x, 10 + y, @car, CAR_ROWS)
+  if r_night
+    bitmap(102 + x, 12 + y, @beam, BEAM_ROWS)
+
+  repeat i from 0 to 13                                        ' centre line
+    x := ((14 - 4 * (n - 1)) & 15) + (i - 1) * 16
+    run(x + 1, 29, 8)
+    run(x, 30, 8)
+
+  x := 182 - 19 * n                                            ' oncoming car
+  if x >= 0
+    bitmap(x, 37, @oncoming, CAR_ROWS)
+    if r_night
+      mirrored(x - 31, 39, @beam, BEAM_ROWS)
+
+  x := 209 - 4 * n
+  repeat i from 0 to 6
+    letter(x + i * 9, 35, p_font + (byte[@maker][i] - " ") * 12)
+
+
+pri bitmap(x, y, p, rows) | r
+
+  '' Rows of 32 dots, MSB on the left.
+
+  repeat r from 0 to rows - 1
+    row32(x, y + r, long[p][r])
+
+
+pri mirrored(x, y, p, rows) | r
+
+  '' The same, BEAM_COLS wide, seen in a mirror.
+
+  repeat r from 0 to rows - 1
+    row32(x, y + r, (long[p][r] rev 31) << (32 - BEAM_COLS))
+
+
+pri letter(x, y, p) | r
+
+  repeat r from 0 to 11
+    row32(x, y + r, byte[p][r] << 24)
+
+
+pri row32(x, y, bits) | c, a
+
+  '' Draw each run of set dots.
+
+  c := 0
+  repeat while bits
+    a := encod bits
+    bits <<= 31 - a                                            ' run now starts at the MSB
+    c += 31 - a
+    a := (bits == -1) ? 32 : 31 - encod (!bits)                ' its length
+    run(x + c, y, a)
+    c += a
+    bits := (a == 32) ? 0 : bits << a
+
+
+pri run(x, y, n) | a, x2, m0, m1, k
+
+  '' n dots from LCD column x, row y, cut off at the edges of the display.
+
+  x -= LEFT
+  x2 := (x + n) <# COLS
+  x #>= 0
+  if x2 <= x
+    return
+  x *= DOT
+  x2 := x2 * DOT - 1
+  a := p_buf + (TOP_Y + y * DOT) * ROW_BYTES + (x >> 3)
+  k := (x2 >> 3) - (x >> 3)
+  m0 := $FF >> (x & 7)
+  m1 := ($FF00 >> ((x2 & 7) + 1)) & $FF
+  repeat DOT
+    if k == 0
+      byte[a] |= m0 & m1
+    else
+      byte[a] |= m0
+      bytefill(a + 1, $FF, k - 1)
+      byte[a][k] |= m1
+    a += ROW_BYTES
+
+
+dat { movement and drawings }
+
+sway      long  0, 1, 0, -1
+bounce    long  0, -2, -1, 0, -1
+
+maker     byte  "KENWOOD"
+          alignl
+
+car
+          long  %00000000001111111110000000000000
+          long  %00000000111111111101100000000000
+          long  %00000001111111111000011111100000
+          long  %00001111111111110000011111111000
+          long  %00011111001000001000111111100100
+          long  %00111110001000001001111111110100
+          long  %01111100001000000111111111111000
+          long  %11000111111111111110000111110000
+          long  %11100011111111111000111000010000
+          long  %11011101111111110111011110010000
+          long  %10101110111111101011101111100000
+          long  %10111110111111101111101111000000
+          long  %00111110000000001111100000000000
+          long  %00011100000000000111000000000000
+
+oncoming
+          long  %00000000000011111111110000000000
+          long  %00000000000111111111101000000000
+          long  %00000000001111111111000110000000
+          long  %00011111111111111111000111111000
+          long  %00111111111000010000101111111100
+          long  %01111111110000010000111111111100
+          long  %11100001100000010000011111111100
+          long  %10011111111111111111110000101100
+          long  %10011100011111111111000111100100
+          long  %10111011101111111110111011101100
+          long  %01110101110111111101011101111000
+          long  %00110111110111111101111101000000
+          long  %00000111110000000001111100000000
+          long  %00000011100000000000111000000000
+
+beam
+          long  %00000000000000111111111111000000
+          long  %00000011111111111111111111100000
+          long  %00111111111111111111111111111000
+          long  %00111111111111111111111111111100
+          long  %00001111111111111111111111111100
+          long  %00000001111111111111111111111000
+          long  %00011111111111111111111111000000
+          long  %11111111111111111111111110000000
+          long  %11111111111111111111111111000000
+          long  %00001111111111111111111111100000
+          long  %00000000011111111111111111000000
+          long  %00000000000000111111111110000000
