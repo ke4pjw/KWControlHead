@@ -389,9 +389,12 @@ pri draw_status() | p
   ifnot tnc_on()
     return
 
-  if byte[tag("6")][2] == "2"
-    text(84, 4, string("SKYTRP"), 6, 2, 2)
-  elseif byte[tag("3")] == "2"
+  if sky_command()
+    text(84, 4, string("TNC SKYTRP"), 10, 2, 2)
+    return                                                     ' no GPS or packet rate here
+  if byte[tag("6")][1] == "2"
+    text(320, 4, string("GPS"), 3, 2, 2)                       ' menu 3-2
+  if byte[tag("3")] == "2"
     text(84, 4, string("TNC PKT"), 7, 2, 2)
   else
     text(84, 4, string("TNC APRS"), 8, 2, 2)
@@ -399,7 +402,14 @@ pri draw_status() | p
     if byte[p][0] and ((byte[p][0] <> "0") or (byte[p][1] <> "0"))
       glyph(196, 4, G_PAGE, 2, 2)
       text(208, 4, p, 2, 2, 2)
-  text(368, 4, (byte[tag("[")] & 4) ? string("9600") : string("1200"), 4, 2, 2)
+  text(368, 4, (byte[tag("6")][2] == "2") ? string("9600") : string("1200"), 4, 2, 2)     ' menu 3-J
+
+
+pri sky_command() : yes
+
+  '' Display state 25: Sky Command (menu 4-4).  Its text stands in the place of band A.
+
+  return byte[tag("2")] == "5"
 
 
 pri tnc_on() : yes
@@ -425,10 +435,14 @@ pri draw_main(blink) | e, m, i, popup
       text(30, 36 + i * 48, tag("T") + 2 + i * 11, 11, 3, 4)
     if blink and byte[tag("T")][2] == G_RIGHT
       glyph(30, 36, G_RIGHT, 3, 4)                             ' (drawn twice = erased: the marker blinks)
+  elseif sky_command()
+    text(BAND_AX, 60, string("PUSH [0] KEY"), 12, 2, 3)
+    text(BAND_AX, 96, string("TO START"), 8, 2, 3)
+    text(BAND_AX, 132, string("COMMANDER!!"), 11, 2, 3)
   elseif ((e & 4) == 0) or ((e & 1) == 0)
     draw_band(BAND_AX, 0, e, blink)
 
-  if ((e & 4) == 0) or (e & 1)
+  if ((e & 4) == 0) or (e & 1) or sky_command()
     draw_band(BAND_BX, 1, e, blink)
 
 
@@ -458,6 +472,10 @@ pri main_keys(m)
                return
     "3"      : p_soft := @k_esc                                ' odd split: choose the transmit frequency
                side_key(0, 2, LB_MIN)
+               return
+    "G"      : p_soft := @k_sky                                ' Sky Command / remote control
+               side_key(1, 0, LB_PWR)
+               side_key(1, 2, LB_MNU)
                return
     "9", "E" : p_soft := @k_lock                               ' locked: F stays usable for unlocking
                text(216, SOFT_Y + 14, string("LOCK"), 4, 2, 2)
@@ -536,7 +554,7 @@ pri band_header(x, b, e) | p, c
     glyph(x + 168, 30, G_STAR, 2, 2)
 
 
-pri band_name(x, xn, y, b, blink) | p, m, i
+pri band_name(x, xn, y, b, blink) | p, m, i, n
 
   '' Name at x, memory channel or tone number at xn.  First digit of tag P / Q: bit 0 locked out,
   '' 1 unused channel, 2 used channel (markers after [F]), 3 number blinks.
@@ -551,7 +569,8 @@ pri band_name(x, xn, y, b, blink) | p, m, i
 
   p := tag(b ? "S" : "R")
   m := blink ? blink_mask(tag(b ? "Y" : "X")) : 0
-  repeat i from 1 to 8
+  n := (byte[p][0] == "1") ? 10 : 8                            ' "1" = long text (REMOTE CON)
+  repeat i from 1 to n
     if byte[p][i] == 0
       quit
     ifnot (m >> (i - 1)) & 1
@@ -615,7 +634,7 @@ pri draw_band(x, b, e, blink) | i, c, n
     band_header(x, b, e)
     band_name(x, x + 120, 84, b, blink)
 
-  c := byte[tag("[")] & 3                                      ' data band: 0 = A, 1 = B (2, 3 = split, unverified)
+  c := sky_command() ? 1 : byte[tag("[")] & 3                  ' data band: 0 = A, 1 = B (2, 3 = split, unverified)
   if tnc_on() and ((c == b) or (c >= 2))
     boxed(x + 156, 56, string("D"), 1)
 
@@ -1350,6 +1369,7 @@ k_sure    byte  "ESC                           OK    "
 k_sure2   byte  "ESC   BACK                    OK    "
 k_visual  byte  "ESC         RESET       PAUSE SET   "
 k_lock    byte  "F                                   "
+k_sky     byte  "                  LOW               "
 k_monitor byte  "ESC                           HOLD  "
 k_message byte  "ESC         ", G_UP, "     ", G_DOWN, "           OK    "
 k_dx      byte  "ESC   DEL   ", G_UP, "     ", G_DOWN, "           OK    "

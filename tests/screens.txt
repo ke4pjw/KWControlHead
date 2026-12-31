@@ -59,6 +59,28 @@
 [packet_mode_9600]
 +home
   32
+  6002
+
+[aprs_9600]
++home
+  6002
+
+[gps_unit]
++home
+  6021
+
+[sky_command_transporter]
++home
+  25
+  6022
+  [4
+  4G
+  54
+  S1REMOTE CON
+  Y??3
+
+[data_port_9600]
++home
   [4
 
 [data_band_b]

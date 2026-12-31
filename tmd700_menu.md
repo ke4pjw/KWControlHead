@@ -297,8 +297,8 @@ Mic key functions (1-8-1 to 1-8-4), from `A/B`: `MONITOR`, `ENTER`, `VOICE`, `17
 
 ## Notes cross-linking to the protocol RE
 
-- **`1-9-6` Data port (1200/9600 bps)** and **`3-J` Packet transfer rate** are the over-air packet
-  rate — changing to 9600 is what set our `[` tag to `[4`. (`1-9-5` COM port is the *PC* port rate,
+- **`3-J` Packet transfer rate** is the rate the head shows at the top right (tag `6`, last digit).
+  `1-9-6` is the speed of the rear DATA port and is not shown. (`1-9-5` COM port is the *PC* port rate,
   separate.)
 - **`1-A` REMOTE CON → `1-A-3` Remote Control (ON/OFF)** is the source of the `S…REMOTE CON`
   VFO-B display we chased; a Kenwood remote-control feature, not a fault.
