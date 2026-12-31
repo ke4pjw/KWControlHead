@@ -66,6 +66,7 @@ con { internal }
   SOFT_TOP = 244                                               ' bottom keys also take touches from here down
   FREQ_TOP = 104                                               ' touching the frequency selects that band
   FREQ_BOT = 200
+  SPLASH_MS = 2_200                                            ' power-on greeting, as long as on the head
   EDIT_Y  = 222                                                ' text editor keys
   EDIT_H  = 44
   FIVE_X  = 400 - 80                                           ' list jump keys, top right
@@ -102,6 +103,7 @@ var
   byte  using                                                  ' USE key touchable
   byte  editing                                                ' text editor keys touchable
   long  p_soft                                                 ' current bottom labels (6 x 6 chars)
+  long  splash, t_splash                                       ' greeting showing, since when
   byte  num[8]
   byte  posbuf[SLOT]
 
@@ -167,6 +169,15 @@ pub feed(p, len) | t, i
       store(@mon + i * LLEN, p + 3, len - 3, LLEN)
     return
 
+  if (t == "0") and (len >= 2)
+    if (byte[p][1] == "1") and (byte[tag("0")] <> "1")         ' just switched on: greeting first
+      splash := true
+      t_splash := getms()
+
+  if (t == "b") and (len == 5) and byte[tag("b")][4]            ' short form: same menu item, only its value changes
+    bytemove(tag("b"), p + 1, 4)                             ' so keep focus and cursor
+    return
+
   store(tag(t), p + 1, len - 1, SLOT)
 
   if t == "b"                                                  ' new menu position: old value is void
@@ -208,6 +219,12 @@ pub draw(blink) | s
     side_key(1, 0, LB_PWR)
     return
 
+  if splash
+    if (getms() - t_splash) < SPLASH_MS
+      draw_splash()
+      return
+    splash := false
+
   s := byte[tag("2")]
   case s
     "2"   : draw_menu(blink)
@@ -246,6 +263,20 @@ pub draw(blink) | s
 
 
 ' ---- screens ----
+
+pri draw_splash() | p, n
+
+  '' Greeting at power-on: two fixed lines and the POWER-ON MSG (menu 1-1-1, tag d), centered.
+
+  text((W - 7 * CW) / 2, 50, string("KENWOOD"), 7, 4, 6)
+  text((W - 14 * CW) / 2, 120, string("FM DUAL BANDER"), 14, 4, 6)
+  p := tag("d")
+  n := strsize(p)
+  repeat while n and (byte[p][n-1] == " ")
+    n--
+  n <#= W / CW
+  text((W - n * CW) / 2, 190, p, n, 4, 6)
+
 
 pri draw_status() | p
 
