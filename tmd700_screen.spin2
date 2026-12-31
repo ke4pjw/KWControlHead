@@ -19,7 +19,7 @@
 ''   value, short/long text, position, key-function table).
 ''   Layouts follow photos of the real head; see tmd700_menu.md and tmd700_tag_reference.md.
 ''
-''   The 6x8 font is Cluso99's 5x7 font from ili9486_xpt2046.spin2 (MIT, see that file).
+''   Lettering, digits and icons are copied dot for dot from photos of the real head's LCD.
 ''
 '' =================================================================================================
 
@@ -71,7 +71,8 @@ con { internal }
   BAND_AX = 62                                                 ' band areas, 180 px each
   BAND_BX = 242
 
-  MX      = 12                                                 ' menu text grid: 19 columns x 24 px
+  MX      = 6                                                  ' menu text grid: 18 columns, the first holds the marker
+  CW      = 26
   MY1     = 20
   MY2     = 88
   MY3     = 158
@@ -326,7 +327,7 @@ pri main_keys(m)
   sides := true
 
 
-pri draw_band(x, b, e, blink) | p, i, c, gx, n, mask, fy, fsy
+pri draw_band(x, b, e, blink) | p, i, c, gx, n, mask, fy, tall
 
   '' One band.  b = 0 for A, 1 for B; the tag letters come in A/B pairs.
 
@@ -362,8 +363,8 @@ pri draw_band(x, b, e, blink) | p, i, c, gx, n, mask, fy, fsy
     text(x, 84, p + 1, 3, 2, 3)
   text(x + 48, 84, tag(b ? "S" : "R") + 1, 9, 2, 3)
 
-  fsy := ((e & 1) == b or ((e >> 1) & 1) == b) ? 8 : 6          ' taller digits on a band with PTT or control
-  fy := 122 + 7 * (8 - fsy)                                    ' (same baseline)
+  tall := (e & 1) == b or ((e >> 1) & 1) == b                  ' taller digits on a band with PTT or control
+  fy := tall ? 124 : 134                                       ' (same baseline, 184)
   p := tag(b ? "O" : "N")                                      ' flag, 7 large characters, 2 small
   mask := blink ? blink_mask(tag(b ? "I" : "H")) : 0
   gx := x
@@ -381,11 +382,17 @@ pri draw_band(x, b, e, blink) | p, i, c, gx, n, mask, fy, fsy
       gx += 24
     elseif c == $01
       gx += 12
-    elseif (c == ".") or (c == $15)                            ' 0x15 = AM: shown as "_"
-      glyph(gx - 6, fy, (c == ".") ? "." : "_", 4, fsy)
+    elseif c == "."
+      fill(gx + 2, 174, 6, 10)
+      gx += 12
+    elseif c == $15                                           ' AM: shown as "_"
+      fill(gx, 180, 10, 4)
       gx += 12
     else
-      glyph(gx, fy, c, 4, fsy)
+      if not tall and (c >= "0") and (c <= "9")
+        raster(gx, fy, @font_s + (c - "0") * 10, 10, 24, 5)
+      elseif c > " " and c <= "~"
+        raster(gx, 124, @font_l + (c - " ") * 12, 12, 24, 5)
       gx += 24
 
   c := byte[tag(b ? "K" : "J")]                                ' receive / transmit
@@ -394,7 +401,9 @@ pri draw_band(x, b, e, blink) | p, i, c, gx, n, mask, fy, fsy
   elseif c == "2"
     text(x, 206, string("ONAIR"), 5, 2, 2)
   n := byte[tag(b ? "M" : "L")] - "0"                          ' meter 0..7, shown whether or not BUSY is
-  repeat i from 0 to 6                                         ' seven blocks in three heights, unlit = blank
+  repeat i from 0 to 6                                         ' seven blocks in three heights; unlit = one dot
+    if (n > 0) and (i >= n)
+      fill(x + 79 + i * 15, 217, 3, 3)
     if i < n
       c := lookupz(i : 4, 4, 8, 8, 8, 14, 14)
       fill(x + 74 + i * 15, 220 - c, 12, c)
@@ -459,7 +468,7 @@ pri draw_menu(blink) | b, c, group, focus, x
         heading(MY2, menu_name(group, byte[b][2], byte[b][3]), true)
 
   if focus < 2
-    glyph(MX + 18 * 24, MY3, G_RIGHT, 4, 6)                    ' OK goes deeper
+    glyph(MX + 17 * CW, MY3, G_RIGHT, 4, 6)                    ' OK goes deeper
     return
 
   if focus == 4
@@ -468,18 +477,18 @@ pri draw_menu(blink) | b, c, group, focus, x
     else
       editor_keys()
   if byte[tag("z")]                                            ' status text, first 18 columns
-    text(MX + 24, MY3, tag("z") + 12, 18, 4, 6)
+    text(MX, MY3, tag("z") + 12, 18, 4, 6)
   elseif strsize(c) >= 3
     if (focus == 3) and blink
       if byte[c] == "3"
         return
       c := blank_field(c, group, byte[b][2], byte[b][3])
     if byte[c] == "3"                                          ' station icon: "30" + code
-      icon(MX + 19 * 24 - 55, MY3 - 4, c + 2, 3)
+      icon(MX + 18 * CW - 55, MY3 - 4, c + 2, 3)
     else
-      text(MX + 24, MY3, c + 3, 18, 4, 6)
+      text(MX, MY3, c + 3, 18, 4, 6)
       if focus == 4
-        cursor(MX + dec2(c + 1) * 24, MY3 + 48, 24, blink)
+        cursor(MX + (dec2(c + 1) - 1) * CW, MY3 + 50, CW, blink)
 
 
 pri editor_keys() | i
@@ -501,12 +510,12 @@ pri heading(y, p_str, marker)
 
   if marker
     glyph(MX, y, G_RIGHT, 4, 6)
-  text(MX + 24, y, p_str, 18, 4, 6)
+  text(MX + CW, y, p_str, 17, 4, 6)
 
 
-pri menu_number(g, c, i, hide) | n, x
+pri menu_number(g, c, i, hide) | n
 
-  '' "1-2-3" or "3-B", right-aligned; hide = level (0..2) whose digit is blanked.
+  '' "1-2-3" or "3-B", from column 13; hide = level (0..2) whose digit is blanked.
 
   n := @num
   byte[n++] := (hide == 0) ? " " : g
@@ -516,8 +525,7 @@ pri menu_number(g, c, i, hide) | n, x
     byte[n++] := "-"
   byte[n++] := (hide == 2) ? " " : i
   byte[n] := 0
-  x := MX + (19 - strsize(@num)) * 24
-  text(x, MY1, @num, 5, 4, 6)
+  text(MX + 13 * CW, MY1, @num, 5, 4, 6)
 
 
 pri menu_name(g, c, i) : p
@@ -562,7 +570,7 @@ pri draw_two_lines(src, focus, blink) | p, n
     text(MX, MY3 - 8, p + n + 18, 18, 4, 6)
   if focus == 4
     n := dec2(p + 1) - 1
-    cursor(MX + (n // 18) * 24, (n < 18) ? MY2 + 45 : MY3 + 37, 24, blink)
+    cursor(MX + (n // 18) * CW, (n < 18) ? MY2 + 49 : MY3 + 41, CW, blink)
 
 
 pri blank_field(c, g, cat, i) : p | n, k, d, was
@@ -714,9 +722,9 @@ pri draw_message_menu() | i
   i := byte[tag("q")] - "1"
   if (i >= 0) and (i < 3)
     glyph(MX, 36 + i * 60, G_RIGHT, 4, 6)
-  text(MX + 24, 36, string("LIST"), 4, 4, 6)
-  text(MX + 24, 96, string("INPUT"), 5, 4, 6)
-  text(MX + 24, 156, string("TRANSMIT"), 8, 4, 6)
+  text(MX + CW, 36, string("LIST"), 4, 4, 6)
+  text(MX + CW, 96, string("INPUT"), 5, 4, 6)
+  text(MX + CW, 156, string("TRANSMIT"), 8, 4, 6)
   p_soft := @k_message
 
 
@@ -799,13 +807,21 @@ pri text(x, y, p, n, sx, sy) : x2
 
   repeat while n-- and byte[p]
     glyph(x, y, byte[p++], sx, sy)
-    x += 6 * sx
+    x += (sx == 4) ? CW : 6 * sx
   return x
 
 
 pri glyph(x, y, c, sx, sy) | p, r, bits, i, a, v
 
-  '' One 6x8 character, each pixel sx * sy (sx <= 4).
+  '' One character.  sx 1..3: small font, each dot sx * sy.  sx = 4: large font, CW wide, 8 * sy high.
+
+  if sx == 4
+    if (c > " ") and (c <= "~")
+      raster(x, y, @font_l + (c - " ") * 12, 12, CW, sy * 8 / 12)
+      return
+    if c == G_RIGHT
+      raster(x, y, @l_right, 12, CW, sy * 8 / 12)
+      return
 
   case c
     " "       : return
@@ -836,6 +852,30 @@ pri glyph(x, y, c, sx, sy) | p, r, bits, i, a, v
       v := (v << sx) | (((bits >> i) & 1) ? (1 << sx) - 1 : 0)
     v := (v << (32 - 6 * sx)) >> (x & 7)
     repeat sy
+      byte[a][0] ^= v >> 24
+      byte[a][1] ^= v >> 16
+      byte[a][2] ^= v >> 8
+      if v & $FF
+        byte[a][3] ^= v
+      a += ROW_BYTES
+
+
+pri raster(x, y, p, rows, cell, vs) | r, i, bits, v, wid, a, e
+
+  '' Character of 8 dots x rows; 9 dots (one blank) are spread over cell pixels, each vs high.
+
+  wid := (8 * cell * 2 + 9) / 18
+  if (x < 0) or (x + wid > W) or (y < 0) or (y + rows * vs > H)
+    return
+  a := @fb + y * ROW_BYTES + (x >> 3)
+  repeat r from 0 to rows - 1
+    bits := byte[p][r]
+    v := 0
+    repeat i from 0 to 7
+      e := ((i + 1) * cell * 2 + 9) / 18 - (i * cell * 2 + 9) / 18
+      v := (v << e) | (((bits >> (7 - i)) & 1) ? (1 << e) - 1 : 0)
+    v := (v << (32 - wid)) >> (x & 7)
+    repeat vs
       byte[a][0] ^= v >> 24
       byte[a][1] ^= v >> 16
       byte[a][2] ^= v >> 8
@@ -1103,11 +1143,11 @@ font
           byte  $18,$08,$10,$00,$00,$00,$00,$00   ' '
           byte  $04,$08,$10,$10,$10,$08,$04,$00   ' (
           byte  $10,$08,$04,$04,$04,$08,$10,$00   ' )
-          byte  $00,$14,$08,$3E,$08,$14,$00,$00   ' *
+          byte  $00,$08,$2A,$1C,$2A,$08,$00,$00   ' *
           byte  $00,$08,$08,$3E,$08,$08,$00,$00   ' +
           byte  $00,$00,$00,$00,$18,$08,$10,$00   ' ,
           byte  $00,$00,$00,$3E,$00,$00,$00,$00   ' -
-          byte  $00,$00,$00,$00,$18,$18,$00,$00   ' .
+          byte  $00,$00,$00,$00,$00,$18,$18,$00   ' .
           byte  $00,$02,$04,$08,$10,$20,$00,$00   ' /
           byte  $1C,$22,$26,$2A,$32,$22,$1C,$00   ' 0
           byte  $08,$18,$08,$08,$08,$08,$1C,$00   ' 1
@@ -1121,70 +1161,185 @@ font
           byte  $1C,$22,$22,$1E,$02,$04,$18,$00   ' 9
           byte  $00,$18,$18,$00,$18,$18,$00,$00   ' :
           byte  $00,$18,$18,$00,$18,$08,$10,$00   ' ;
-          byte  $02,$04,$08,$10,$08,$04,$02,$00   ' <
+          byte  $04,$08,$10,$20,$10,$08,$04,$00   ' <
           byte  $00,$00,$3E,$00,$3E,$00,$00,$00   ' =
-          byte  $20,$10,$08,$04,$08,$10,$20,$00   ' >
+          byte  $10,$08,$04,$02,$04,$08,$10,$00   ' >
           byte  $1C,$22,$02,$04,$08,$00,$08,$00   ' ?
-          byte  $1C,$22,$02,$1A,$2A,$2A,$1C,$00   ' @
+          byte  $1C,$02,$02,$1A,$2A,$2A,$18,$00   ' @
           byte  $1C,$22,$22,$22,$3E,$22,$22,$00   ' A
           byte  $3C,$22,$22,$3C,$22,$22,$3C,$00   ' B
-          byte  $1C,$22,$20,$20,$20,$22,$1C,$00   ' C
+          byte  $1C,$22,$20,$20,$20,$20,$1C,$00   ' C
           byte  $38,$24,$22,$22,$22,$24,$38,$00   ' D
           byte  $3E,$20,$20,$3C,$20,$20,$3E,$00   ' E
-          byte  $3E,$20,$20,$38,$20,$20,$20,$00   ' F
-          byte  $1C,$22,$20,$20,$26,$22,$1C,$00   ' G
+          byte  $3E,$20,$20,$3C,$20,$20,$20,$00   ' F
+          byte  $1C,$22,$20,$2E,$22,$22,$1C,$00   ' G
           byte  $22,$22,$22,$3E,$22,$22,$22,$00   ' H
           byte  $1C,$08,$08,$08,$08,$08,$1C,$00   ' I
           byte  $0E,$04,$04,$04,$04,$24,$18,$00   ' J
           byte  $22,$24,$28,$30,$28,$24,$22,$00   ' K
           byte  $20,$20,$20,$20,$20,$20,$3E,$00   ' L
-          byte  $22,$36,$2A,$22,$22,$22,$22,$00   ' M
+          byte  $22,$36,$2A,$2A,$22,$22,$22,$00   ' M
           byte  $22,$22,$32,$2A,$26,$22,$22,$00   ' N
           byte  $1C,$22,$22,$22,$22,$22,$1C,$00   ' O
           byte  $3C,$22,$22,$3C,$20,$20,$20,$00   ' P
           byte  $1C,$22,$22,$22,$2A,$24,$1A,$00   ' Q
           byte  $3C,$22,$22,$3C,$28,$24,$22,$00   ' R
-          byte  $1E,$20,$20,$1C,$02,$02,$3C,$00   ' S
+          byte  $1C,$20,$20,$1C,$02,$02,$3C,$00   ' S
           byte  $3E,$08,$08,$08,$08,$08,$08,$00   ' T
           byte  $22,$22,$22,$22,$22,$22,$1C,$00   ' U
           byte  $22,$22,$22,$22,$22,$14,$08,$00   ' V
-          byte  $22,$22,$22,$2A,$2A,$36,$22,$00   ' W
+          byte  $22,$22,$22,$2A,$2A,$2A,$14,$00   ' W
           byte  $22,$22,$14,$08,$14,$22,$22,$00   ' X
-          byte  $22,$22,$14,$08,$08,$08,$08,$00   ' Y
+          byte  $22,$22,$22,$14,$08,$08,$08,$00   ' Y
           byte  $3E,$02,$04,$08,$10,$20,$3E,$00   ' Z
-          byte  $0E,$08,$08,$08,$08,$08,$0E,$00   ' [
-          byte  $00,$20,$10,$08,$04,$02,$00,$00   ' \
-          byte  $38,$08,$08,$08,$08,$08,$38,$00   ' ]
-          byte  $08,$14,$22,$00,$00,$00,$00,$00   ' ^
+          byte  $1C,$10,$10,$10,$10,$10,$1C,$00   ' [
+          byte  $22,$14,$3E,$08,$3E,$08,$08,$00   ' \
+          byte  $1C,$04,$04,$04,$04,$04,$1C,$00   ' ]
+          byte  $08,$14,$20,$00,$00,$00,$00,$00   ' ^
           byte  $00,$00,$00,$00,$00,$00,$3E,$00   ' _
-          byte  $10,$08,$04,$00,$00,$00,$00,$00   ' `
-          byte  $00,$00,$1C,$02,$1E,$22,$1E,$00   ' a
+          byte  $00,$00,$00,$00,$00,$00,$00,$00   ' `
+          byte  $00,$00,$18,$02,$1E,$22,$1E,$00   ' a
           byte  $20,$20,$2C,$32,$22,$22,$3C,$00   ' b
           byte  $00,$00,$1C,$20,$20,$22,$1C,$00   ' c
           byte  $02,$02,$1A,$26,$22,$22,$1E,$00   ' d
-          byte  $00,$00,$1C,$22,$3E,$20,$1C,$00   ' e
+          byte  $00,$00,$1C,$22,$3E,$20,$0C,$00   ' e
           byte  $0C,$12,$10,$38,$10,$10,$10,$00   ' f
-          byte  $00,$00,$1E,$22,$1E,$02,$0C,$00   ' g
+          byte  $00,$1E,$22,$22,$1E,$02,$1C,$00   ' g
           byte  $20,$20,$2C,$32,$22,$22,$22,$00   ' h
           byte  $08,$00,$18,$08,$08,$08,$1C,$00   ' i
           byte  $04,$00,$0C,$04,$04,$24,$18,$00   ' j
-          byte  $10,$10,$12,$14,$18,$14,$12,$00   ' k
+          byte  $20,$20,$24,$28,$30,$28,$24,$00   ' k
           byte  $18,$08,$08,$08,$08,$08,$1C,$00   ' l
-          byte  $00,$00,$34,$2A,$2A,$22,$22,$00   ' m
+          byte  $00,$00,$34,$2A,$2A,$22,$20,$00   ' m
           byte  $00,$00,$2C,$32,$22,$22,$22,$00   ' n
           byte  $00,$00,$1C,$22,$22,$22,$1C,$00   ' o
           byte  $00,$00,$3C,$22,$3C,$20,$20,$00   ' p
           byte  $00,$00,$1A,$26,$1E,$02,$02,$00   ' q
           byte  $00,$00,$2C,$32,$20,$20,$20,$00   ' r
           byte  $00,$00,$1C,$20,$1C,$02,$3C,$00   ' s
-          byte  $10,$10,$38,$10,$10,$12,$0C,$00   ' t
+          byte  $10,$10,$38,$10,$10,$10,$0C,$00   ' t
           byte  $00,$00,$22,$22,$22,$26,$1A,$00   ' u
           byte  $00,$00,$22,$22,$22,$14,$08,$00   ' v
           byte  $00,$00,$22,$22,$2A,$2A,$14,$00   ' w
-          byte  $00,$00,$22,$14,$08,$14,$22,$00   ' x
-          byte  $00,$00,$22,$22,$1E,$02,$1C,$00   ' y
-          byte  $00,$00,$3E,$04,$08,$10,$3E,$00   ' z
+          byte  $00,$00,$22,$14,$08,$14,$20,$00   ' x
+          byte  $00,$00,$22,$02,$1E,$02,$1C,$00   ' y
+          byte  $00,$00,$3E,$04,$00,$10,$3E,$00   ' z
           byte  $04,$08,$08,$10,$08,$08,$04,$00   ' {
           byte  $08,$08,$08,$08,$08,$08,$08,$00   ' |
           byte  $10,$08,$08,$04,$08,$08,$10,$00   ' }
-          byte  $00,$00,$00,$1A,$24,$00,$00,$00   ' ~
+          byte  $10,$2A,$04,$00,$00,$00,$00,$00   ' ~
+
+dat { large font: 8 x 12, bit 7 = leftmost }
+
+font_l
+          byte  $00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00   '  
+          byte  $18,$18,$18,$18,$18,$18,$18,$18,$18,$00,$18,$18   ' !
+          byte  $1B,$1B,$1B,$1B,$00,$00,$00,$00,$00,$00,$00,$00   ' "
+          byte  $66,$66,$FF,$FF,$66,$66,$66,$66,$FF,$FF,$66,$66   ' #
+          byte  $18,$7F,$FF,$D8,$D8,$FE,$7F,$1B,$1B,$FF,$FE,$18   ' $
+          byte  $00,$40,$A1,$43,$06,$0C,$18,$30,$62,$C5,$82,$00   ' %
+          byte  $78,$FC,$CC,$CC,$78,$30,$71,$DB,$CE,$C6,$FF,$7D   ' &
+          byte  $30,$30,$10,$20,$00,$00,$00,$00,$00,$00,$00,$00   ' '
+          byte  $0C,$18,$30,$60,$60,$60,$60,$60,$60,$30,$18,$0C   ' (
+          byte  $30,$18,$0C,$06,$06,$06,$06,$06,$06,$0C,$18,$30   ' )
+          byte  $18,$99,$DB,$7E,$3C,$18,$3C,$7E,$DB,$99,$18,$00   ' *
+          byte  $00,$18,$18,$18,$18,$FF,$FF,$18,$18,$18,$18,$00   ' +
+          byte  $00,$00,$00,$00,$00,$00,$00,$00,$30,$30,$10,$20   ' ,
+          byte  $00,$00,$00,$00,$00,$FF,$FF,$00,$00,$00,$00,$00   ' -
+          byte  $00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$18,$18   ' .
+          byte  $01,$03,$06,$04,$0C,$18,$18,$30,$20,$60,$C0,$80   ' /
+          byte  $7E,$FF,$C3,$C7,$CF,$DF,$FB,$F3,$E3,$C3,$FF,$7E   ' 0
+          byte  $18,$38,$78,$18,$18,$18,$18,$18,$18,$18,$7E,$7E   ' 1
+          byte  $7E,$FF,$C3,$C3,$03,$06,$0C,$18,$30,$60,$FF,$FF   ' 2
+          byte  $FF,$FF,$06,$0C,$18,$0C,$06,$03,$C3,$C3,$FF,$7E   ' 3
+          byte  $06,$0E,$1E,$36,$66,$C6,$C6,$FF,$FF,$06,$06,$06   ' 4
+          byte  $FF,$FF,$C0,$C0,$FE,$FF,$03,$03,$C3,$C3,$FF,$7E   ' 5
+          byte  $0E,$1E,$30,$60,$C0,$FE,$FF,$C3,$C3,$C3,$FF,$7E   ' 6
+          byte  $FF,$FF,$03,$03,$06,$0C,$18,$18,$18,$18,$18,$18   ' 7
+          byte  $7E,$FF,$C3,$C3,$C3,$7E,$7E,$C3,$C3,$C3,$FF,$7E   ' 8
+          byte  $7E,$FF,$C3,$C3,$C3,$FF,$7F,$03,$06,$0C,$78,$70   ' 9
+          byte  $00,$00,$18,$18,$00,$00,$00,$18,$18,$00,$00,$00   ' :
+          byte  $00,$00,$18,$18,$18,$00,$00,$18,$18,$08,$10,$00   ' ;
+          byte  $06,$0C,$18,$30,$60,$C0,$C0,$60,$30,$18,$0C,$06   ' <
+          byte  $00,$00,$00,$FF,$FF,$00,$00,$FF,$FF,$00,$00,$00   ' =
+          byte  $60,$30,$18,$0C,$06,$03,$03,$06,$0C,$18,$30,$60   ' >
+          byte  $7E,$FF,$C3,$C3,$06,$0C,$18,$18,$18,$00,$18,$18   ' ?
+          byte  $7E,$FF,$C3,$03,$03,$73,$FB,$DB,$DB,$DB,$FF,$7E   ' @
+          byte  $18,$3C,$66,$C3,$C3,$C3,$FF,$FF,$C3,$C3,$C3,$C3   ' A
+          byte  $FC,$FE,$C6,$C6,$CC,$FC,$FE,$C7,$C3,$C3,$FF,$FE   ' B
+          byte  $3C,$7E,$E7,$C3,$C0,$C0,$C0,$C0,$C3,$E7,$7E,$3C   ' C
+          byte  $FC,$FE,$C7,$C3,$C3,$C3,$C3,$C3,$C3,$C7,$FE,$FC   ' D
+          byte  $FF,$FF,$C0,$C0,$C0,$FC,$FE,$C0,$C0,$C0,$FF,$7F   ' E
+          byte  $FF,$FF,$C0,$C0,$C0,$FE,$FE,$C0,$C0,$C0,$C0,$C0   ' F
+          byte  $3C,$7E,$E7,$C3,$C0,$C0,$CF,$CF,$C3,$E7,$7F,$3B   ' G
+          byte  $C3,$C3,$C3,$C3,$C3,$FF,$FF,$C3,$C3,$C3,$C3,$C3   ' H
+          byte  $3C,$3C,$18,$18,$18,$18,$18,$18,$18,$18,$3C,$3C   ' I
+          byte  $1F,$1F,$06,$06,$06,$06,$06,$C6,$C6,$EE,$7C,$38   ' J
+          byte  $C1,$C3,$C6,$CC,$D8,$F0,$F0,$D8,$CC,$C6,$C3,$C0   ' K
+          byte  $C0,$C0,$C0,$C0,$C0,$C0,$C0,$C0,$C0,$C0,$FF,$FF   ' L
+          byte  $C3,$E7,$FF,$DB,$DB,$DB,$DB,$C3,$C3,$C3,$C3,$C3   ' M
+          byte  $C3,$C3,$E3,$F3,$F3,$DB,$DB,$CF,$CF,$C7,$C3,$C3   ' N
+          byte  $3C,$7E,$E7,$C3,$C3,$C3,$C3,$C3,$C3,$E7,$7E,$3C   ' O
+          byte  $FC,$FE,$C7,$C3,$C7,$FE,$FC,$C0,$C0,$C0,$C0,$C0   ' P
+          byte  $3C,$7E,$E7,$C3,$C3,$C3,$C3,$DB,$CF,$C6,$7F,$3D   ' Q
+          byte  $FC,$FE,$C7,$C3,$C7,$FE,$FC,$F0,$D8,$CC,$C6,$C2   ' R
+          byte  $3C,$7E,$E7,$C3,$E0,$7C,$3E,$07,$C3,$E7,$7E,$3C   ' S
+          byte  $FF,$FF,$18,$18,$18,$18,$18,$18,$18,$18,$18,$18   ' T
+          byte  $C3,$C3,$C3,$C3,$C3,$C3,$C3,$C3,$C3,$C3,$FF,$7E   ' U
+          byte  $C3,$C3,$C3,$C3,$C3,$C3,$C3,$C3,$C3,$66,$3C,$18   ' V
+          byte  $C3,$C3,$C3,$C3,$DB,$DB,$DB,$DB,$DB,$FF,$E7,$42   ' W
+          byte  $C3,$C3,$C3,$66,$3C,$18,$3C,$66,$C3,$C3,$C3,$C3   ' X
+          byte  $C3,$C3,$C3,$C3,$66,$3C,$18,$18,$18,$18,$18,$18   ' Y
+          byte  $FF,$FF,$03,$06,$0C,$18,$18,$30,$60,$C0,$FF,$FF   ' Z
+          byte  $3E,$3E,$30,$30,$30,$30,$30,$30,$30,$30,$3E,$3E   ' [
+          byte  $C3,$66,$3C,$FF,$FF,$18,$FF,$FF,$18,$18,$18,$18   ' \
+          byte  $7C,$7C,$0C,$0C,$0C,$0C,$0C,$0C,$0C,$0C,$7C,$7C   ' ]
+          byte  $18,$3C,$66,$C3,$00,$00,$00,$00,$00,$00,$00,$00   ' ^
+          byte  $00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$FF,$FF   ' _
+          byte  $60,$30,$18,$0C,$00,$00,$00,$00,$00,$00,$00,$00   ' `
+          byte  $00,$00,$7E,$FF,$C3,$03,$3F,$7F,$C3,$C7,$FF,$7B   ' a
+          byte  $C0,$C0,$C0,$C0,$DE,$FF,$E3,$C3,$C3,$C7,$FE,$FC   ' b
+          byte  $00,$00,$7E,$FE,$C0,$C0,$C0,$C0,$C0,$C3,$FF,$7E   ' c
+          byte  $03,$03,$03,$03,$7B,$FF,$C7,$C3,$C3,$E3,$7F,$3F   ' d
+          byte  $00,$00,$3C,$7E,$E7,$C3,$FF,$FF,$C0,$E3,$7F,$3E   ' e
+          byte  $1E,$3F,$33,$30,$30,$FC,$FC,$30,$30,$30,$30,$30   ' f
+          byte  $00,$00,$7F,$FF,$C3,$C3,$FF,$7F,$03,$03,$7F,$7E   ' g
+          byte  $C0,$C0,$C0,$C0,$DE,$FF,$E3,$C3,$C3,$C3,$C3,$C3   ' h
+          byte  $00,$18,$18,$00,$38,$38,$18,$18,$18,$18,$3C,$3C   ' i
+          byte  $00,$06,$06,$00,$0E,$0E,$06,$06,$06,$C6,$FE,$7C   ' j
+          byte  $C0,$C0,$C0,$C3,$C6,$CC,$D8,$F0,$D8,$CC,$C6,$C3   ' k
+          byte  $38,$38,$18,$18,$18,$18,$18,$18,$18,$18,$3C,$3C   ' l
+          byte  $00,$00,$DE,$FF,$FB,$DB,$DB,$DB,$DB,$C3,$C3,$C3   ' m
+          byte  $00,$00,$CE,$DF,$F3,$E3,$C3,$C3,$C3,$C3,$C3,$C3   ' n
+          byte  $00,$00,$3C,$7E,$E7,$C3,$C3,$C3,$C3,$E7,$7E,$3C   ' o
+          byte  $00,$00,$FE,$FF,$C3,$C3,$FF,$FE,$C0,$C0,$C0,$C0   ' p
+          byte  $00,$00,$7B,$FF,$C7,$C3,$FF,$7F,$03,$03,$03,$03   ' q
+          byte  $00,$00,$DC,$FE,$E6,$C0,$C0,$C0,$C0,$C0,$C0,$C0   ' r
+          byte  $00,$00,$7E,$FE,$C0,$C0,$FE,$7F,$03,$C3,$FF,$7E   ' s
+          byte  $30,$30,$30,$FC,$FC,$30,$30,$30,$30,$33,$3F,$1E   ' t
+          byte  $00,$00,$C3,$C3,$C3,$C3,$C3,$C3,$C3,$C7,$FF,$7B   ' u
+          byte  $00,$00,$C3,$C3,$C3,$C3,$C3,$C3,$C3,$66,$3C,$18   ' v
+          byte  $00,$00,$C3,$C3,$C3,$DB,$DB,$DB,$DB,$FF,$E7,$42   ' w
+          byte  $00,$00,$C3,$C3,$66,$3C,$18,$3C,$66,$C3,$C3,$C3   ' x
+          byte  $00,$00,$C3,$C3,$C3,$C3,$FF,$7F,$03,$03,$7F,$7E   ' y
+          byte  $00,$00,$FF,$FF,$06,$0C,$18,$18,$30,$60,$FF,$FF   ' z
+          byte  $04,$0C,$0C,$0C,$18,$30,$18,$0C,$0C,$0C,$0C,$06   ' {
+          byte  $18,$18,$18,$18,$18,$18,$18,$18,$18,$18,$18,$18   ' |
+          byte  $60,$30,$30,$30,$18,$0C,$18,$30,$30,$30,$30,$60   ' }
+          byte  $20,$74,$DC,$08,$00,$00,$00,$00,$00,$00,$00,$00   ' ~
+
+l_right   byte  $00,$00,$20,$30,$38,$3C,$3E,$3C,$38,$30,$20,$00
+
+dat { short frequency digits: 8 x 10, for a band without PTT or control }
+
+font_s
+          byte  $7E,$FF,$C3,$C7,$CF,$DB,$F3,$E3,$FF,$7E   ' 0
+          byte  $18,$38,$78,$18,$18,$18,$18,$18,$7E,$7E   ' 1
+          byte  $7E,$FF,$C3,$03,$06,$1C,$30,$60,$FF,$FF   ' 2
+          byte  $FF,$FF,$06,$0C,$0C,$06,$03,$C3,$FF,$7E   ' 3
+          byte  $0E,$1E,$36,$66,$C6,$C6,$FF,$FF,$06,$06   ' 4
+          byte  $FF,$FF,$C0,$C0,$FE,$FF,$03,$C3,$FF,$7E   ' 5
+          byte  $1C,$3C,$60,$C0,$FE,$FF,$C3,$C3,$FF,$7E   ' 6
+          byte  $FF,$FF,$03,$06,$0C,$18,$18,$18,$18,$18   ' 7
+          byte  $7E,$FF,$C3,$C3,$7E,$FF,$C3,$C3,$FF,$7E   ' 8
+          byte  $7E,$FF,$C3,$C3,$FF,$7F,$03,$06,$3C,$38   ' 9

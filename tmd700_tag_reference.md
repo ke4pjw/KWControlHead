@@ -88,7 +88,7 @@ Tags `N`, `O`, `P`, and `Q` are context-sensitive — they carry different data 
 | `I` | Band B blink mask | `I?30`; `I000` | Same as `H`, for the `O` field. |
 | `J` | Band A RX/TX status | `J0`=squelch closed; `J1`=squelch open (signal present); `J2`=transmitting | 3-state. During TX, body also sends L tag showing TX power level. Confirmed ScenarioTX_V1.csv. |
 | `K` | Band B BUSY indicator | `K1`=squelch open; `K0`=squelch closed | Band B equivalent of `J`. |
-| `L` / `M` (look) | S / TX-power meter, Band A / B | `L30`=3 blocks, `M70`=7, `L00`=blank | First digit 0-7 = blocks lit from the left, to the right of BUSY: two thin, three medium, two tall, bottoms aligned; unlit blank. Drawn whether or not BUSY shows. With `J2` the label is `ONAIR`. Confirmed 2026-12-30 by sending levels to the real head. |
+| `L` / `M` (look) | S / TX-power meter, Band A / B | `L30`=3 blocks, `M70`=7, `L00`=blank | First digit 0-7 = blocks lit from the left, to the right of BUSY: two thin, three medium, two tall, bottoms aligned; unlit blocks show one dot each, except at level 0, when nothing shows. Drawn whether or not BUSY shows. With `J2` the label is `ONAIR`. Confirmed 2026-12-30 by sending levels to the real head. |
 | `2` | Display state indicator | `20`=main, TNC off; `21`=main, TNC on; `22`=menu; `23`=APRS list; `2L`=position; `2N`=packet detail; `2O`=message menu; `2P`=message list; `2Q`=message; `2U`=DX list; `2W`=packet monitor | **Extended and corrected 2026-12-30.** With `20` the head blanks the whole TNC line and the "D" mark. Single-band display is bit 2 of `=`, not this tag. |
 | `0` | Power state indicator | `00`=standby (DC applied, last state OFF); `01`=powered on and active | Body checks stored last-power-state in SPI EEPROM on DC application. If last OFF → `00` (standby); head must send `[0x0D]` (power button) to trigger `01`+state dump. If last ON → `01` immediately, state dump follows ~100ms later without button press. The `[0x0D]` handshake only occurs on soft power-on via button. Confirmed powerapplied-thenpresspower.csv and powerapplied-laststatepowedon.csv. |
 | `1` | Unknown (boot state) | `11` observed in every boot dump, after `d` tag | Payload always `1` in all captures. Appears between power-on message and mute status. Meaning unclear — possibly display layout or configuration flag. Confirmed in factory-default boot. |
@@ -370,7 +370,7 @@ Drawn by the head from its own set; the deck sends only the code. Menu 3-8: `c30
 Packet detail: `` `3 `` + code + overlay character + space (`` `30ES ``); the overlay is drawn at the
 icon's upper left. Frames shorter than that are ignored. 17 x 16 dots each; the exact dots are in
 `tmd700_screen.spin2` (`icons`). Menu 3-8 offers 00-0E; 0F-0I were only seen for received stations or
-by sending the code. Higher codes show memory contents, not icons. The demo mode uses the same set.
+by sending the code. Higher codes show memory contents, not icons. The demo mode uses this set too, and Terry reports that some icons are animated there: the head may hold extra frames, not captured yet.
 
 | Code | Icon | Code | Icon | Code | Icon |
 |---|---|---|---|---|---|

@@ -44,6 +44,8 @@ The menu fills the whole LCD: three lines of large text plus the soft-key row.
 - **A `▶` at the lower right** means "OK goes deeper". The head draws it at group and category
   level; for items 2-7 and 2-8 the deck sends it as `[0x06]` in the `c` value.
 - **Line 3** = the value, exactly as padded in `c`: skip the 4 characters `c000`, then 18 columns.
+- **Grid** (measured dot for dot 2026-12-30): 18 columns of 9 dots, *including* the `▶` column; menu numbers
+  start at column 13 whatever their length. Large font 8 x 12 dots, small 5 x 7, short frequency digits 8 x 10.
 - **Groups 2, 3 and 4** have no category level: OK goes from focus 0 to focus 2.
 
 `b` tag = `b 0 <group> <category> <item> <focus> <sub> <cursor>`, e.g. `b0112200` = 1-1-2 at item level.
