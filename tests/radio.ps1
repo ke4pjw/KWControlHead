@@ -3,9 +3,13 @@
 
 # Commands go through here: BCON is the only key that transmits ([F] held, then $8A, or its touch
 # key), and its place moves with KEY FUNC, so with that screen up only known keys are let through.
-$script:mode = ''; $script:kfunc = '0'
+$script:mode = ''; $script:kfunc = '0'; $script:tncBusy = $false
 function Send-Radio([string]$cmd) {
   Pump; $null = Frames                                          # a late "40" says that BCON is gone
+  # While the TNC starts (notice "OPENING TNC" until V0) the deck refuses the TNC, list, monitor and message keys
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  while ($script:tncBusy -and $cmd -cne 'OFF' -and $sw.ElapsedMilliseconds -lt 8000) { Start-Sleep -Milliseconds 50; Pump; $null = Frames }
+  if ($script:tncBusy) { $script:tncBusy = $false; Start-Sleep -Milliseconds 100 }
   if ($script:mode -eq '2') {
     $safe = if ($script:kfunc -eq '0') { 'KEY 8[24789BC]|TAP 040 296' } else { 'KEY 8[247]|TAP 040 296' }
     if ($cmd -cnotmatch "^($safe)$") { throw "refused while BCON is on the screen: $cmd" }
@@ -17,6 +21,7 @@ function Frames { [regex]::Matches($rx.ToString(), '(?m)BODY: (.*?)\r$') | ForEa
   $f = $_.Groups[1].Value
   if ($f -cmatch '^4(.)$') { $script:mode = $Matches[1] }
   if ($f -cmatch '^k(.)$') { $script:kfunc = $Matches[1] }
+  if ($f -cmatch '^V.*OPENING TNC') { $script:tncBusy = $true } elseif ($f -cmatch '^V0$') { $script:tncBusy = $false }
   $f } }
 
 # Nobody touches the real head during the tests, so all it may send is its knob positions; [0x80]2
@@ -80,6 +85,7 @@ function Test-Radio([string]$match) {
     $script:radioTotal++; $why = $null
     foreach ($s in $t.steps) {
       Send-Radio $s.cmd; $left = @(Wait-Frames $s.want); Watch-Head
+      if ($left.Count) { [IO.File]::AppendAllText("$PSScriptRoot\out\fail.log", "--- $($t.name) $($s.cmd)`r`n$($rx.ToString())") }
       if ($left.Count) { $why = "after $($s.cmd): no $($left -join ', no ')"; break }
     }
     if ($why) {

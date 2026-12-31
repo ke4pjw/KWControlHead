@@ -317,6 +317,11 @@ pub draw(blink) | s
             draw_detail()
     "4"   : draw_status()
             draw_visual(blink)
+    "D"   : text(MX, MY1, string("MR Ch"), 5, 4, 6)              ' [MHz] held at power-on
+            text(MX + 6 * CW, MY1, tag("?"), 3, 4, 6)
+            text(MX, MY2, string("CLEAR"), 5, 4, 6)
+            are_you_sure()
+            p_soft := @k_sure
     "3"   : draw_status()
             draw_list()
     "W"   : draw_status()
@@ -705,6 +710,14 @@ pri draw_menu(blink) | b, c, group, focus, x
       use_key()
     return
 
+  if strsize(c) == 1                                           ' reset confirmation: only a code
+    if x := lookdown(byte[c] : "7".."9")
+      heading(MY1, menu_name(group, byte[b][2], byte[b][3]), false)
+      heading(MY2, lookup(x : string("VFO RESET"), string("FULL RESET"), string("PM RESET")), true)
+      are_you_sure()
+      p_soft := @k_sure2
+      return
+
   if focus >= 4 and strsize(c) > 40                            ' long text
     heading(MY1, menu_name(group, byte[b][2], byte[b][3]), true)
     draw_long(c, blink)
@@ -738,6 +751,11 @@ pri draw_menu(blink) | b, c, group, focus, x
       text(MX, MY3, c + 3, 18, 4, 6)
       if focus == 4
         cursor(MX + (dec2(c + 1) - 1) * CW, MY3, 20, 48, blink)
+
+
+pri are_you_sure()
+
+  text(MX + 5 * CW, MY3, string("ARE YOU SURE?"), 13, 4, 6)
 
 
 pri editor_keys() | b, keys
@@ -1319,6 +1337,8 @@ k_tone    byte  "ESC         ", G_UP, "     ", G_DOWN, "     SCAN  OK    "
 k_pm      byte  "OFF   1     2     3     4     5     "
 k_pmin    byte  "ESC   1     2     3     4     5     "
 k_esc     byte  "ESC                                 "
+k_sure    byte  "ESC                           OK    "
+k_sure2   byte  "ESC   BACK                    OK    "
 k_visual  byte  "ESC         RESET       PAUSE SET   "
 k_lock    byte  "F                                   "
 k_monitor byte  "ESC                           HOLD  "

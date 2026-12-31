@@ -448,6 +448,29 @@
   2Q
   s\06\07 1:!\08W4TST-3\00\00 23:02   WARN               Meeting at the clubhouse on Tuesday at seven
 
+[clear_memory]
++home
+  2D
+  ? 10
+
+[clear_memory_limit]
++clear_memory
+  ? U0
+
+[reset_vfo]
++home
+  22
+  b0197300
+  c7
+
+[reset_full]
++reset_vfo
+  c8
+
+[reset_pm]
++reset_vfo
+  c9
+
 [my_position]
 +home
   2L
