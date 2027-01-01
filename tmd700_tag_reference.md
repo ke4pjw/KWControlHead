@@ -129,7 +129,7 @@ Tags `N`, `O`, `P`, and `Q` are context-sensitive — they carry different data 
 | `s` | Message text | `s[0x06][0x07] 1:![0x08]BMXSVS.. 23:02   WARN` + 15 spaces + text | 29-character header, text from character 44, shown 23 per line. Opening a message marks it read. Display state `2Q`. |
 | `w` | DX list | `w11` + 27 characters | Rows as tag `o`. Only seen empty. Display state `2U`. |
 | `y` | Packet monitor | `y20cmd:00:00:41[0x0F]` | `y` + row (1-5) + `0` + 31 characters of raw TNC output. Display state `2W`. |
-| `f` | TX start indicator | *(empty payload)* | Bare tag sent by body at the very start of every transmit event, immediately before the TX-state burst (J2/K2, L/M power level). Confirmed ScenarioTX_V1.csv. |
+| `f` | Microphone key or PTT pressed | *(empty payload)* | Sent first when the mic (plugged into the main unit) does something: PTT (then `J2`/`K2` and the power level follow) and UP, DWN, VFO, MR, CALL (then the new name and frequency). The head sends nothing. Until 2026-12-31 taken for a TX-only indicator; mic keys recorded that day. |
 | `g` | Locked key pressed | *(empty payload)* | While locked (`49`): the head adds `OFF :[F]→[MHz]` after `LOCK` for 2 s. It times this itself; no frame ends it. ESC on an APRS popup still works and also gives `g`. Confirmed on film 2026-12-31. |
 | `p` | GPS/position data display | `p00B400   1: [lat/lon 0xFF=unlocked][0xDF=deg sym] OK51OE` | Raw APRS coordinate display in menu 3-4. 0xFF bytes = no GPS lock; 0xDF = degree symbol. Hemisphere may show S instead of N when unprogrammed (GPS not locked). Confirmed ScenarioMenu3. |
 | `z` | APRS beacon comment/message | `z004008 * 1: Life is good !!` (browse); edit uses 0x06/0x14/0x0F cursor encoding | Lowercase z, distinct from uppercase Z. Carries APRS beacon text in menu 3-9. 29-char field. Confirmed ScenarioMenu3. |
@@ -297,7 +297,7 @@ Observed in boot dump or scenario captures; meaning not yet confirmed:
 | `E` | BODY→HEAD | Band B repeater shift direction (same encoding as D) |
 | `j` | BODY→HEAD | Reverse display, menu 1-1-3 (j0=positive, j1=negative) |
 | `k` | BODY→HEAD | Mode setting status (k0 confirmed linked to menu 1-5 MODE1; distinct from K) |
-| `f` | BODY→HEAD | TX start indicator (bare tag, empty payload; precedes TX burst) |
+| `f` | BODY→HEAD | Mic key or PTT pressed (bare tag, empty payload) |
 | `e` | BODY→HEAD | DEMO mode indicator (e1=demo active; demo is head-local after this) |
 | `6` | BODY→HEAD | TNC status, `600x`: last digit = packet rate shown at the top right (menu 3-J), `1`=1200, `2`=9600 (confirmed on the real head 2026-12-31); digit before it `2` = GPS unit selected ("GPS" left of the rate, `6021` confirmed 2026-12-31; not Sky Command). `6031` seen at a boot. Sent when the TNC opens and when 3-J changes |
 | `m` | BODY→HEAD | Unread APRS message count |
