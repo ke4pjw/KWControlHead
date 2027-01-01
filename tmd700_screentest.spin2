@@ -49,7 +49,17 @@ pub skin_view() : p_tags, p_softkeys, p_sidekeys, unlocking, light, yes
 
   '' What a skin needs to show the screen last drawn; yes = it is one for skins.
 
-  return scr.tags(), scr.soft_keys(), scr.side_keys(), scr.unlocking(), scr.backlight(), scr.main_view()
+  return scr.tags(), scr.soft_keys(), scr.side_keys(), scr.unlocking(), scr.backlight(), scr.main_view() or scr.popup_view()
+
+
+pub windows() : p_packet, p_notice, icon, overlay
+
+  return scr.windows()
+
+
+pub detail_icon() : icon, overlay
+
+  return scr.detail_icon()
 
 
 pub draw(blink) : h

@@ -393,6 +393,80 @@
   4C
   T10\06W4TST-9\00\00  Hello from Lebanon TN\00\00\00\00\00\00\00\00\00\00\00
 
+[popup_signal]
++home
+  T10\06W4TST-9\00\00  TN APRS di gi, 146.52  listening
+  4C
+  J1
+  L50
+  K2
+  M70
+
+[popup_full_text]
++home
+  4C
+  T10\06W4TST-15\00  ABCDEFGHIJ KLMNOPQRST UVWXYZ0123
+
+[popup_single_b]
++home
+  =5
+  4C
+  T10\06W4TST-9\00\00  Hello from  Lebanon T N\00\00\00\00\00\00\00\00\00
+
+[popup_over_notice]
++heard
+  4C
+  T10\06W4TST-9\00\00  Hello from  Lebanon T N\00\00\00\00\00\00\00\00\00
+
+[popup_icon_car]
++home
+  `1W4TST-9\00\00
+  `307 \20
+  T10\06W4TST-9\00\00  Hello from  Lebanon T N\00\00\00\00\00\00\00\00\00
+  4C
+
+[popup_icon_overlay]
++home
+  `1W4TST-15\00
+  `30ES\20
+  T10\06W4TST-15\00  ABCDEFGHIJ KLMNOPQRST UVWXYZ0123
+  4C
+
+[popup_icon_other_station]
++home
+  `1W4TST-15\00
+  `30ES\20
+  T10\06W4TST-1\00\00  Hello from  Lebanon T N\00\00\00\00\00\00\00\00\00
+  4C
+
+[popup_transmit]
++popup_icon_car
+  T0
+  f
+  40
+  S0       \20
+  O0447.800 \20
+  Q0  \20
+  K2
+  M70
+
+[notice_icon]
++home
+  `1W4TST-9\00\00
+  `307 \20
+  V12\06dP          W4TST-9\00\00
+
+[notice_icon_long_call]
++home
+  `1KW4TST-10\00
+  `30ES\20
+  V12\06??          KW4TST-10
+
+[notice_gone]
++heard
+  V0
+  Q0  \20
+
 [popup_gone]
 +station_popup
   T0

@@ -1,0 +1,106 @@
+'' =================================================================================================
+''
+''   File....... tmd700_heard.spin2
+''   Purpose.... Remembers the icons of APRS stations.  The deck tells a station's icon only on the
+''              packet detail page (tag `3, right after the callsign in `1), not with the popup of a
+''              received packet (tag T); so note it there and look it up here.
+''   Author.... Terry (KE4PJW) / ke4pjw  --  built with Claude Code
+''   Target.... P2, spinc.exe   (no library deps)
+''
+''   USAGE:
+''     heard.start()                        ' forgets everything
+''     heard.learn(p_call, p_icon)          ' p_icon -> "0", code "0".."9" "A".."I", overlay character
+''     icon, overlay := heard.find(p_call)  ' icon 0..ICONS - 1, -1 = not known
+''
+''   Callsigns may be padded with blanks or end with a zero.  Kept in RAM only.
+''
+'' =================================================================================================
+
+
+con { public }
+
+  ICONS = 19                                                   ' the radio's own, see tmd700_tag_reference.md
+
+
+con { internal }
+
+  STATIONS = 64                                                ' then the one learned first makes room
+  CALL_LEN = 10
+  LONGS    = 3                                                 ' per station: callsign, icon + 1, overlay
+
+
+var
+
+  long  list[STATIONS * LONGS]
+  long  key[LONGS]                                             ' callsign asked for
+  long  next_free
+
+
+pub start()
+
+  longfill(@list, 0, STATIONS * LONGS)
+  next_free := 0
+
+
+pub learn(p_call, p_icon) | n, p
+
+  n := number(p_icon)
+  ifnot make_key(p_call)
+    return
+  p := place()
+  ifnot p
+    if n < 0
+      return
+    p := @list + next_free * LONGS * 4
+    next_free := (next_free + 1) // STATIONS
+    longmove(p, @key, LONGS)
+  byte[p][CALL_LEN] := n + 1                                   ' 0 = it has none any more
+  byte[p][CALL_LEN + 1] := byte[p_icon][2]
+
+
+pub number(p_icon) : n
+
+  '' Icon 0..18 from the deck's code "00".."0I"; -1 = another symbol.
+
+  n := -1
+  if byte[p_icon][0] == "0"
+    n := lookdownz(byte[p_icon][1] : "0".."9", "A".."I")
+    if (n == 0) and (byte[p_icon][1] <> "0")
+      n := -1
+
+
+pub find(p_call) : icon, overlay | p
+
+  icon := -1
+  if make_key(p_call)
+    if p := place()
+      icon := byte[p][CALL_LEN] - 1
+      overlay := byte[p][CALL_LEN + 1]
+
+
+pri make_key(p) : n | i, c
+
+  '' The callsign without padding, zeros behind it; returns its length.
+
+  longfill(@key, 0, LONGS)
+  repeat i from 0 to CALL_LEN - 1
+    c := byte[p][i]
+    if c == 0
+      quit
+    byte[@key][i] := c
+    if c > " "
+      n := i + 1
+  repeat i from n to CALL_LEN
+    byte[@key][i] := 0
+
+
+pri place() : p | i
+
+  '' Where the callsign in key is, 0 = nowhere.
+
+  p := @list
+  repeat i from 1 to STATIONS
+    if (long[p][0] == key[0]) and (long[p][1] == key[1]) and (word[p][4] == word[@key][4])
+      return p
+    p += LONGS * 4
+  return 0

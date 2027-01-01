@@ -10,8 +10,9 @@
 ''   USAGE:
 ''     skin.start()
 ''     scr.draw(blink)                      ' tmd700_screen keeps the deck's values and the touch keys
-''     if scr.main_view()
+''     if scr.main_view() or scr.popup_view()
 ''       skin.view(scr.tags(), scr.soft_keys(), scr.side_keys(), scr.unlocking(), scr.backlight())
+''       skin.windows(scr.windows())
 ''       skin.tick()                        ' often: moves the needles; TRUE = something to draw
 ''       repeat while skin.next_tile(blink) ' (the last tile must have been sent before this)
 ''         x, y, w, h, p := skin.tile()     ' p -> RGB565 words, STRIDE bytes per row
@@ -19,6 +20,11 @@
 ''   The meters show the deck's level 0..7 (tags L, M) and nothing finer; the needle's movement in
 ''   between is ours.  The S scale is decoration: the deck's levels are not calibrated.
 ''   When transmitting the same tags give the power setting: 2 low, 5 medium, 7 high.
+''
+''   A received packet (tag T) appears in a window of smoked glass over both dials; the needles
+''   keep moving behind it, as the deck goes on sending L and M.  The station's icon, when known, is
+''   our own colour drawing in the manner of the usual APRS symbols.  The TNC's short notices (tag V:
+''   OPENING TNC, packet without news) get a window of the same kind over band A's dial only.
 ''
 ''   Lettering made from Cascadia Mono, copyright Microsoft Corporation, SIL Open Font License 1.1.
 ''
@@ -56,6 +62,8 @@ con { internal }
   P_SMALL  = 67_728
   P_MEDIUM = 77_488
   P_LARGE  = 92_128
+  P_ICON   = 118_240
+  ICON_LEN = 32 * 32 * 2
   LAMP_LEN = 42 * 16 * 2
 
   C_KEY   = $2987
@@ -74,6 +82,18 @@ con { internal }
   R_IN    = 26                                                 ' needle from the hub to just past the scale
   R_OUT   = 93
   SWEEP   = 82                                                 ' degrees from level 0 to 7, centered
+
+  WIN_X   = 3                                                  ' packet window: margin in the dial tiles
+  WIN_Y   = 0                                                  ' ... it covers their bezels
+  WIN_H   = 126
+  WIN_R   = 12                                                 ' ... radius of its corners
+  WIN_RIM = 384                                                ' ... width of its rim, 1/256 dots
+  GLASS   = 64                                                 ' ... light that comes through, of 255
+  C_RIM   = $9AA3AE                                            ' ... colour of the rim, 24 bits
+  CARD_W  = 40                                                 ' icon: light tile around it
+  CARD_R  = 6
+  C_TILE  = $F7EBD6                                            ' ... its colour, $F75A in RGB565 as in the .dat file
+  HALF    = 180                                                ' where the two dial tiles meet
 
   STEP_MS = 33                                                 ' needle movement: time step
   UNIT    = 1024                                               ' ... and fractions of a level
@@ -95,6 +115,9 @@ var
   long  t_step
   long  ramp_for                                               ' colours the ramp was made for
   word  ramp[16]
+  long  pane[(WIN_R + 1) * (WIN_R + 1) * 2]                    ' window corner: light kept, colour added
+  long  card[(CARD_R + 1) * (CARD_R + 1) * 2]                  ' the same for the icon's tile
+  long  p_pkt, p_note, icon, overlay                           ' from windows()
 
 
 pub start()
@@ -102,6 +125,10 @@ pub start()
   longfill(@pos, 0, 2)
   longfill(@vel, 0, 2)
   t_step := getms()
+  make_pane(@pane, WIN_R, WIN_RIM, GLASS, C_RIM)
+  make_pane(@card, CARD_R, (CARD_R + 1) * 256, 0, C_TILE)
+  p_pkt := p_note := 0
+  icon := -1
   invalidate()
 
 
@@ -123,9 +150,34 @@ pub view(p_tags, p_softkeys, p_sidekeys, unlocking, light)
   level := light
 
 
+pub windows(p_packet, p_notice, icon_no, overlay_char)
+
+  '' Texts as in tags T and V, 0 = no such window; icon of the station in it, -1 = none.
+
+  p_pkt := p_packet
+  p_note := p_notice
+  icon := icon_no
+  overlay := overlay_char
+
+
+pub icon_tile(x, y, icon_no, overlay_char, light)
+
+  '' A station icon for another screen, at x,y: one tile of CARD_W x CARD_W, ready for tile().
+
+  dry := false
+  icon := icon_no
+  overlay := overlay_char
+  panel(x, y, CARD_W, CARD_W)
+  px := py := 0
+  pw := ph := CARD_W
+  badge(0, 0)
+  if light < 4
+    dim(@buf, CARD_W * CARD_W, lookupz(light : 40, 70, 115, 175))
+
+
 pub tile() : x, y, w, h, p
 
-  '' The part of the display to send, after next_tile() said TRUE.
+  '' The part of the display to send, after next_tile() said TRUE or icon_tile().
 
   return tx + px, ty + py, pw, ph, @buf + (py * tw + px) * 2
 
@@ -198,6 +250,8 @@ pub next_tile(blink) : yes | t, b, old
     sum := $811C9DC5 ^ level
     paint(t)
     b := t - T_DIAL_A
+    if (b == 0) or (b == 1)
+      window(b)
     old := last[t]
     if (sum == old) and not (((b == 0) or (b == 1)) and (place(b) <> drawn[b]))
       next
@@ -209,8 +263,9 @@ pub next_tile(blink) : yes | t, b, old
     pw := tw
     ph := th
     if (b == 0) or (b == 1)
-      if has_dial(b)
+      if shows(b)
         needle(b, sum == old)
+      window(b)
       drawn[b] := place(b)
     if level < 4
       dim(@buf, tw * th, lookupz(level : 40, 70, 115, 175))
@@ -326,10 +381,6 @@ pri shows(b) : yes | e
   return ((e & 4) == 0) or ((e & 1) == b)
 
 
-pri has_dial(b) : yes
-
-  return shows(b) and not ((b == 0) and (byte[tag("V")] == "1"))
-
 
 pri band(b) | e, c, p, i, m, x
 
@@ -424,24 +475,14 @@ pri mask(t) : m | i, p
       m := (m << 4) | ((byte[p][i] - "0") & $F)
 
 
-pri dial(b) | i, p, c
+pri dial(b)
 
-  '' Meter without its needle; a notice of the TNC (tag V, 2 lines of 11) takes the place of band A's.
+  '' Meter without its needle.
 
-  if has_dial(b)
-    panel(60 + b * 180, 118, 180, 126)
-    picture(0, 0, 180, 126, P_FACE)
-    char(PIVOT_X - 5, 101, "A" + b, F_MEDIUM, C_LIGHT, C_HUB)
-    return
   panel(60 + b * 180, 118, 180, 126)
   if shows(b)
-    p := tag("V") + 2
-    repeat i from 0 to 21
-      c := byte[p][i]
-      if c == 0
-        quit
-      ifnot (c == G_RIGHT) and hide
-        char(29 + (i // 11) * 11, (i < 11) ? 40 : 66, c, F_MEDIUM, C_AMBER, C_PANEL)
+    picture(0, 0, 180, 126, P_FACE)
+    char(PIVOT_X - 5, 101, "A" + b, F_MEDIUM, C_LIGHT, C_HUB)
 
 
 pri needle(b, partly) | a, s, c, t, hw, y0, y1, xa, xb, x0, x1
@@ -524,6 +565,231 @@ pri streak(p, rows, x, slope, reach, strength) | n, q, d, f, v
   end
 
 
+' ---- packet window ----
+
+pri make_pane(p, rad, rim, through, colour) | r, c, x, y, d, outer, inner
+
+  '' One corner of a rounded box, rad + 1 dots square; its last row and column serve for the straight
+  '' sides and the middle.  rim = width in 1/256 dots of the part in that colour, the rest lets the
+  '' picture through, of 255.  Distances in 1/256 dots, so that the edges come out smooth.
+
+  repeat r from 0 to rad
+    y := (r < rad) ? (2 * (rad - r) - 1) * 128 : 0
+    repeat c from 0 to rad
+      x := (c < rad) ? (2 * (rad - c) - 1) * 128 : 0
+      d := sqrt(x * x + y * y)
+      outer := 0 #> (rad * 256 + 128 - d) <# 255
+      inner := 0 #> (rad * 256 + 128 - rim - d) <# 255
+      long[p][0] := (255 - outer + inner * through / 255) * $0101_0100
+      d := outer - inner
+      long[p][1] := ((colour >> 16) * d / 255) << 24 | (((colour >> 8) & $FF) * d / 255) << 16 | ((colour & $FF) * d / 255) << 8
+      p += 8
+
+
+pri window(b)
+
+  '' What lies over this dial: half of the packet window, or a notice over band A's.
+
+  if p_pkt
+    packet(b)
+  elseif p_note and (b == 0) and shows(0)
+    notice()
+
+
+pri sheet(left, right) | y, r, p, q, x0, x1
+
+  '' Smoked glass over the dial in the buffer, with a rounded end on these sides; without one it
+  '' goes on in the other dial.
+
+  if dry
+    mix(GLASS)
+    mix(left << 1 ^ right)
+    return
+  x0 := left ? WIN_X + WIN_R : 0
+  x1 := right ? HALF - WIN_X - WIN_R : HALF
+  repeat y from 0 to WIN_H - 1
+    r := y <# (WIN_H - 1 - y) <# WIN_R
+    p := @pane + r * (WIN_R + 1) * 8
+    q := @buf + (WIN_Y + y) * HALF * 2
+    if left
+      glaze(q + WIN_X * 2, WIN_R, p, 8)
+    glaze(q + x0 * 2, x1 - x0, p + WIN_R * 8, 0)
+    if right
+      glaze(q + x1 * 2, WIN_R, p + (WIN_R - 1) * 8, -8)
+
+
+pri notice() | i, p, c, byte s[12]
+
+  '' Tag V: "1", a digit, then 2 lines of 11; about a station: marker, 2 letters, then the callsign
+  '' from the third place in line 2.  With an icon: that on the left, the text closer together.
+
+  sheet(true, true)
+  p := p_note + 2
+  if icon >= 0
+    badge(16, 43)
+    tidy(@s, p, 3)
+    if hide
+      s[0] := " "
+    over(64, 40, @s, F_MEDIUM, C_AMBER)
+    tidy(@s, p + 13, 9)
+    over(66, 66, @s, F_MEDIUM, C_AMBER)
+    return
+  repeat i from 0 to 21
+    c := byte[p][i]                                            ' (a long: character and the zero behind it)
+    if c == 0
+      quit
+    ifnot (c == G_RIGHT) and hide
+      over(29 + (i // 11) * 11, (i < 11) ? 40 : 66, @c, F_MEDIUM, C_AMBER)
+
+
+pri packet(b) | p, q, n, i, joined, byte s[34]
+
+  '' This dial's half of the packet window.
+  '' Tag T: "10", then 4 lines of 11: marker and callsign, and 3 lines that start with a blank and
+  '' carry 10 characters each of the comment, which are put together again here.
+
+  sheet(b == 0, b == 1)
+  p := p_pkt + 2
+  n := tidy(@s, p + 1, 10)
+  q := HALF - n * 12 - b * HALF
+  if (icon >= 0) and n                                         ' icon, marker, callsign: centered together
+    q += (CARD_W + 28) / 2
+    if b == 0                                                  ' the icon is always in the left half
+      badge(q - CARD_W - 28, 21)
+  over(q, 24, @s, F_LARGE, C_AMBER)
+  if (byte[p] == G_RIGHT) and not hide
+    s[0] := G_RIGHT
+    s[1] := 0
+    over(q - 20, 31, @s, F_MEDIUM, C_AMBER)
+
+  p += 11
+  joined := (byte[p] <= " ") and (byte[p + 11] <= " ") and (byte[p + 22] <= " ")
+  if joined
+    repeat i from 0 to 2
+      bytemove(@s + i * 10, p + i * 11 + 1, 10)
+    n := tidy(@s, @s, 30)
+    over(HALF - n * 11 / 2 - b * HALF, 76, @s, F_MEDIUM, C_LIGHT)
+  else                                                         ' never seen so far: as on the Kenwood
+    repeat i from 0 to 2
+      tidy(@s, p + i * 11, 11)
+      over(HALF - 60 - b * HALF, 58 + i * 20, @s, F_MEDIUM, C_LIGHT)
+
+
+pri badge(x, y) | r, i, p, q
+
+  '' The station's icon on its light tile.
+
+  if not dry
+    repeat i from 0 to CARD_W - 1
+      r := i <# (CARD_W - 1 - i) <# CARD_R
+      p := @card + r * (CARD_R + 1) * 8
+      q := @buf + ((y + i) * tw + x) * 2
+      glaze(q, CARD_R, p, 8)
+      glaze(q + CARD_R * 2, CARD_W - 2 * CARD_R, p + CARD_R * 8, 0)
+      glaze(q + (CARD_W - CARD_R) * 2, CARD_R, p + (CARD_R - 1) * 8, -8)
+  picture(x + 4, y + 4, 32, 32, P_ICON + icon * ICON_LEN)
+  if overlay > " "                                            ' upper left, as on the Kenwood
+    i := overlay                                               ' (a long: character and the zero behind it)
+    over(x + 3, y + 1, @i, F_SMALL, C_PANEL)
+
+
+pri tidy(q, p, n) : len | i, c
+
+  '' Copy n characters, blanks for the deck's zeros; cut off blanks at the end.  Room for n + 1.
+
+  repeat i from 0 to n - 1
+    c := byte[p][i]
+    byte[q][i] := c ? c : " "
+    if c > " "
+      len := i + 1
+  byte[q][len] := 0
+
+
+pri glaze(p, n, shade, step) | keep, rim, v
+
+  '' Darken n dots from p on: keep and rim light from the table at shade; step = bytes to the next
+  '' entry, 0 = the same for all.
+
+  org
+.load           rdlong  keep, shade
+                add     shade, #4
+                rdlong  rim, shade
+                sub     shade, #4
+                add     shade, step
+.dot            rdword  v, p
+                rgbexp  v
+                mulpix  v, keep
+                addpix  v, rim
+                rgbsqz  v
+                wrword  v, p
+                add     p, #2
+                sub     n, #1                   wz
+        if_z    jmp     #.out
+                tjz     step, #.dot
+                jmp     #.load
+.out
+  end
+
+
+pri over(x, y, p, font, fg) | c, g, w, h
+
+  '' A string over the picture in the buffer, which shines through the soft edges of the letters.
+  '' Parts left or right of the tile are not drawn.
+
+  repeat while c := byte[p++]
+    if dry
+      mix(x << 16 ^ y << 8 ^ c)
+      mix(fg)
+    g, w, h := shape(c, font)
+    if g and (c <> " ") and not dry and (x < tw) and (x + w > 0)
+      letter_over(g, @buf + y * tw * 2, x, w, h, tw, fg)
+    x += w
+
+
+pri letter_over(p, q, x0, w, h, wide, fg) | x, v, t, f, d, a, u
+
+  '' q -> start of the row in the buffer, x0 = column there, may be outside.
+
+  org
+                rgbexp  fg
+.row            mov     x, #0
+                mov     d, x0
+.dot            testb   x, #0                   wc
+        if_nc   rdbyte  v, p
+        if_nc   add     p, #1
+                mov     t, v
+        if_nc   shr     t, #4
+                and     t, #15                  wz
+        if_z    jmp     #.next
+                cmps    d, #0                   wcz
+        if_b    jmp     #.next
+                cmps    d, wide                 wcz
+        if_ae   jmp     #.next
+                mul     t, #17
+                movbyts t, #0                           ' ink, the same for red, green, blue
+                mov     f, fg
+                mulpix  f, t
+                not     t
+                mov     a, d
+                shl     a, #1
+                add     a, q
+                rdword  u, a
+                rgbexp  u
+                mulpix  u, t
+                addpix  u, f
+                rgbsqz  u
+                wrword  u, a
+.next           add     d, #1
+                add     x, #1
+                cmp     x, w                    wz
+        if_nz   jmp     #.dot
+                mov     a, wide
+                shl     a, #1
+                add     q, a
+                djnz    h, #.row
+  end
+
+
 ' ---- drawing, or only adding to the checksum when dry ----
 
 pri mix(v)
@@ -593,30 +859,38 @@ pri char(x, y, c, font, fg, bg) | w, h, p
     return
   if (x < 0) or (y < 0)
     return
+  p, w, h := shape(c, font)
+  if (p == 0) or (x + w > tw) or (y + h > th)
+    return
+  if ramp_for <> (fg << 16 | bg)
+    ramp_for := fg << 16 | bg
+    make_ramp(@ramp, fg, bg)
+  letter(p, @buf + (y * tw + x) * 2, w, h, (tw - w) * 2, @ramp)
+
+
+pri shape(c, font) : p, w, h
+
+  '' Lettering of one character, 0 = there is none, and its size.
+
   if font == F_LARGE
     w, h := 24, 34
     if (c >= "a") and (c <= "z")
       c -= $20
-    if (c < $20) or (c > $5F)
-      return
-    p := @parts + P_LARGE + (c - $20) * 408
+    if (c >= $20) and (c <= $5F)
+      p := @parts + P_LARGE + (c - $20) * 408
   else
-    if c == $DF                                                ' degree sign, kept at the end
+    if c == $7F                                                ' the deck's backslash
+      c := "\"
+    elseif c == $DF                                            ' degree sign, kept at the end
       c := $7F
-    if (c < $06) or (c > $7F)
-      return
     if font == F_SMALL
       w, h := 9, 16
       p := @parts + P_SMALL + (c - $06) * 80
     else
       w, h := 11, 20
       p := @parts + P_MEDIUM + (c - $06) * 120
-  if (x + w > tw) or (y + h > th)
-    return
-  if ramp_for <> (fg << 16 | bg)
-    ramp_for := fg << 16 | bg
-    make_ramp(@ramp, fg, bg)
-  letter(p, @buf + (y * tw + x) * 2, w, h, (tw - w) * 2, @ramp)
+    if (c < $06) or (c > $7F)
+      p := 0
 
 
 pri make_ramp(p, fg, bg) | n, a, u, v

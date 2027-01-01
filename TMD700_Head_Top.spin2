@@ -59,6 +59,8 @@ con
   ANSWER_GAP = 300                                             ' ... and no more often: a sleeping deck echoes every byte
   LIFT_MS  = 60                                                ' released this long = finger is up (pen contacts chatter)
   BAND_H   = 16                                                ' rows compared/sent at a time
+  ICON_X   = 14                                                ' detail page: colour icon, in the first two longs of a row
+  ICON_Y   = 82
 
 
 obj
@@ -95,6 +97,8 @@ var
   long  standing_in                                            ' no head: the P2 answers it
   long  skin_on                                                ' twin meters chosen for the main screen
   long  skin_up                                                ' ... and on the display now
+  long  icon_up                                                ' colour icon on the detail page: number << 8 | overlay, -1 = none
+  long  sent                                                   ' show_lcd() had something to send
 
 
 pub main() | p, alive, dirty, blink, t_blink
@@ -102,6 +106,7 @@ pub main() | p, alive, dirty, blink, t_blink
   mitm.start(mitm.MODE_PASS)
   scr.start()
   skin.start()
+  icon_up := -1
   if LCD_ON
     lcd.Start(scr.W, scr.H, lcd.LCD_LANDSCAPE, 8, 8, true)
     lcd.setFGcolor(INK)
@@ -140,12 +145,13 @@ pub main() | p, alive, dirty, blink, t_blink
         demo.draw(scr.buffer(), scr.large_font())
         scr.only_pwr()
       else
+        scr.colour_icon(skin_on)
         scr.draw(blink)
       if LCD_ON
-        if skin_on and scr.main_view() and not scr.demo_on()
+        if skin_on and (scr.main_view() or scr.popup_view()) and not scr.demo_on()
           show_skin(blink)
         else
-          show_lcd()
+          show_page()
     elseif skin_up and skin.tick()                             ' a needle moved
       show_skin(blink)
     if releasing and ((getms() - t_press) >= PRESS_MS)
@@ -263,6 +269,7 @@ pri show_skin(blink) | x, y, w, h, p
     skin_up := true
     skin.invalidate()
   skin.view(scr.tags(), scr.soft_keys(), scr.side_keys(), scr.unlocking(), scr.backlight())
+  skin.windows(scr.windows())
   skin.tick()
   repeat
     lcd.waitReady()                                            ' it may still be reading the last tile
@@ -296,11 +303,22 @@ pri skin_test(blink, show) : h | a, b, c, d, e, yes
   '' Draw the hidden screen with twin meters; returns a checksum, 0 = not a screen for skins.
 
   tst.draw(blink)
+  a, b := tst.detail_icon()
+  if a >= 0                                                    ' detail page: only its icon is the skin's
+    lcd.waitReady()
+    skin.icon_tile(ICON_X, ICON_Y, a, b, 4)
+    if show
+      send_tile()
+    if skin_up
+      skin.invalidate()
+      shown_test := true
+    return skin.checksum()
   a, b, c, d, e, yes := tst.skin_view()
   ifnot yes
     return 0
   lcd.waitReady()
   skin.view(a, b, c, d, e)
+  skin.windows(tst.windows())
   skin.settle()
   skin.invalidate()
   h := $811C9DC5
@@ -313,9 +331,10 @@ pri skin_test(blink, show) : h | a, b, c, d, e, yes
     shown_test := true
 
 
-pri speed_test() | a, b, c, d, e, yes, n, i, t, t0, worst
+pri speed_test() | a, b, c, d, e, yes, t0
 
-  '' Times on the real display: everything, then both needles swinging over the whole scale.
+  '' Times on the real display: everything, then both needles swinging over the whole scale, without
+  '' and with the packet window.
 
   tst.restart()
   tst.feed(string("N0144.390   "), 12)
@@ -323,11 +342,36 @@ pri speed_test() | a, b, c, d, e, yes, n, i, t, t0, worst
   tst.draw(false)
   a, b, c, d, e, yes := tst.skin_view()
   skin.view(a, b, c, d, e)
+  skin.windows(tst.windows())
   skin.settle()
   skin.invalidate()
   t0 := getms()
   send_tiles()
   term.fstr1(string("TSPEED everything %d ms\r\n"), getms() - t0)
+  needle_times()
+  tst.feed(string("`1W4TST-9"), 9)
+  tst.feed(string("`307 "), 5)
+  tst.feed(string("4C"), 2)
+  tst.feed(string("T10", 6, "W4TST-9    Hello from  Lebanon T N         "), 47)
+  tst.draw(false)
+  a, b, c, d, e, yes := tst.skin_view()
+  skin.view(a, b, c, d, e)
+  skin.windows(tst.windows())
+  term.fstr0(string("TSPEED with the packet window:\r\n"))
+  needle_times()
+  tst.feed(string("L50"), 3)                                   ' a still picture to look at
+  tst.feed(string("M30"), 3)
+  skin.settle()
+  skin.invalidate()
+  send_tiles()
+  waitms(3000)
+  skin_up := true                                              ' makes the next drawing start over
+  skin.invalidate()
+  shown_test := true
+
+
+pri needle_times() | a, n, i, t, t0, worst
+
   n := worst := 0
   t0 := getms()
   repeat i from 0 to 3
@@ -341,15 +385,6 @@ pri speed_test() | a, b, c, d, e, yes, n, i, t, t0, worst
         worst #>= getms() - a
         n++
   term.fstr3(string("TSPEED %d needle pictures in %d ms, longest %d ms\r\n"), n, getms() - t0, worst)
-  tst.feed(string("L50"), 3)                                   ' a still picture to look at
-  tst.feed(string("M30"), 3)
-  skin.settle()
-  skin.invalidate()
-  send_tiles()
-  waitms(3000)
-  skin_up := true                                              ' makes the next drawing start over
-  skin.invalidate()
-  shown_test := true
 
 
 pri send_tiles() | x, y, w, h, p
@@ -412,6 +447,29 @@ pri encode(p, w, q) : len | v, t, n, k
   end
 
 
+pri show_page() | i, over, k, y, w, h, x, p
+
+  '' The screen as the Kenwood has it; with the twin meters chosen, the detail page's icon in colour.
+
+  i := -1
+  if skin_on and not scr.demo_on()
+    i, over := scr.detail_icon()
+  k := (i < 0) ? -1 : i << 8 | over
+  if k <> icon_up                                              ' another one, or none: the page below it is not in shown[]
+    repeat y from ICON_Y to ICON_Y + skin.CARD_W - 1
+      p := y * scr.ROW_BYTES / 4
+      shown[p] := !long[scr.buffer()][p]
+      shown[p + 1] := !long[scr.buffer()][p + 1]
+  icon_up := k
+  sent := false
+  show_lcd()
+  if sent and (i >= 0)
+    lcd.waitReady()
+    skin.icon_tile(ICON_X, ICON_Y, i, over, scr.backlight())
+    x, y, w, h, p := skin.tile()
+    lcd.blit16(x, y, w, h, p, skin.stride())
+
+
 pri show_lcd() | y, i, lo, hi, p, q
 
   '' Send only what changed: per band of rows, the span of longs that differ.
@@ -429,6 +487,7 @@ pri show_lcd() | y, i, lo, hi, p, q
         lo <#= i // (scr.ROW_BYTES / 4)
         hi #>= i // (scr.ROW_BYTES / 4)
     if hi >= 0
+      sent := true
       longmove(q, p, BAND_H * scr.ROW_BYTES / 4)
       lcd.blitFB(@shown, scr.ROW_BYTES, lo * 32, y, (hi - lo + 1) * 32, BAND_H)
 

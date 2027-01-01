@@ -1,5 +1,6 @@
 # Twin-meter skin: these tests of screens.txt are also drawn with it (see golden\skin.txt).
-# TNC notices, popups and menus keep the Kenwood layout; the ones named here must give 00000000.
+# A received packet shows in a window over the dials.  Menus and lists keep the Kenwood
+# layout; any named here must give 00000000.
 home
 tnc_off
 packet_mode_9600
@@ -32,3 +33,16 @@ lock_key_pressed
 opening_tnc
 heard
 station_popup
+popup_signal
+popup_full_text
+popup_single_b
+popup_over_notice
+popup_icon_car
+popup_icon_overlay
+popup_icon_other_station
+popup_transmit
+notice_icon
+notice_icon_long_call
+notice_gone
+detail_1
+popup_gone

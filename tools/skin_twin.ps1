@@ -101,9 +101,48 @@ foreach ($k in @('P_SMALL', 9, 16, 15), @('P_MEDIUM', 11, 20, 18), @('P_LARGE', 
   foreach ($c in $codes) { $b = Glyph $c $k[1] $k[2] $f; $null = $parts.Add($b); $ink = [Px]::Alpha($b, $ms)
     if (-not $ink -and ($c -gt 0x20 -or $own[$c] -or $uni[$c])) { throw "empty character $c" } } } }
 
+# ---- station icons, 32 x 32, in the order of the radio's codes 00..0I ----
+# Our own drawings in the colours of the usual APRS symbols, made 8 times as large and reduced.
+$TILE = '#f7ebd6'; $SIGNAL = '#e0261c'; $WINDOW = '#bfe3f5'
+function Pts($a) { $l = @(); for ($i = 0; $i -lt $a.Count; $i += 2) { $l += New-Object Drawing.PointF ([single]$a[$i]), ([single]$a[$i + 1]) }; , [Drawing.PointF[]]$l }
+function IPen($h, $w) { $p = Pen $h $w; $p.LineJoin = 'Round'; $p }
+function Poly($f, $a, $o = '#1a1a1a', $w = 1) { $q = Pts $a; if ($f) { $g.FillPolygon((Brush $f), $q) }; if ($o) { $g.DrawPolygon((IPen $o $w), $q) } }
+function Ell($f, $x, $y, $w, $h, $o = '#1a1a1a', $pw = 1) { if ($f) { $g.FillEllipse((Brush $f), $x, $y, $w, $h) }; if ($o) { $g.DrawEllipse((IPen $o $pw), $x, $y, $w, $h) } }
+function Rec($f, $x, $y, $w, $h, $o = '#1a1a1a', $pw = 1) { if ($f) { $g.FillRectangle((Brush $f), $x, $y, $w, $h) }; if ($o) { $g.DrawRectangle((IPen $o $pw), $x, $y, $w, $h) } }
+function Lin($c, $w, $a) { $g.DrawLines((IPen $c $w), (Pts $a)) }
+function Txt($s, $c, $z, $x, $y) { $f = New-Object Drawing.Font 'Arial', $z, ([Drawing.FontStyle]::Bold), ([Drawing.GraphicsUnit]::Pixel); $q = New-Object Drawing.StringFormat; $q.Alignment = 'Center'; $q.LineAlignment = 'Center'; $g.DrawString($s, $f, (Brush $c), [single]$x, [single]$y, $q) }
+function Wheel($x, $y, $r = 3.2) { Ell '#1a1a1a' ($x - $r) ($y - $r) (2 * $r) (2 * $r) $null; Ell '#d8d8d8' ($x - $r * 0.45) ($y - $r * 0.45) ($r * 0.9) ($r * 0.9) $null }
+function Star($cx, $cy, $r, $n, $in, $f) { $a = @(); for ($i = 0; $i -lt 2 * $n; $i++) { $t = $i * [math]::PI / $n; $q = if ($i % 2) { $r * $in } else { $r }; $a += ($cx + $q * [math]::Sin($t)), ($cy - $q * [math]::Cos($t)) }; Poly $f $a '#0d3d12' 1 }
+$art = @(
+ @('Kenwood',{Txt 'W' '#1a1a1a' 30 16 17; Poly $SIGNAL (12,3,20,3,16,10) $null}),
+ @('House',{Poly '#ffd83a' (6,15,26,15,26,28,6,28);Poly '#2a2a2a' (2,16,16,4,30,16);Rec '#7a4a20' 13.5 20 5 8;Rec $WINDOW 20.5 18.5 3.5 4;Rec $WINDOW 8 18.5 3.5 4}),
+ @('Tent',{Poly '#2f9e3f' (16,5,30,28,2,28);Poly '#14501d' (16,11,21,28,11,28);Lin '#1a1a1a' 1.2 (16,5,14,2);Lin '#1a1a1a' 1.2 (16,5,18,2)}),
+ @('Sailboat',{Poly '#ffffff' (15,3,15,21,4,21);Poly $SIGNAL (17,6,27,21,17,21);Lin '#1a1a1a' 1.4 (16,2,16,24);Poly '#2f6fd0' (3,23,29,23,24,29,8,29)}),
+ @('SSTV',{Lin '#1a1a1a' 1.4 (10,2,16,8,22,2);Rec '#8a5a2b' 3 8 26 20;Rec '#ffffff' 6 11 16 14 $null;$i=0;foreach($c in '#f2e33a','#35d0d8','#35c045','#d63ad0','#e0261c','#2b45d8'){Rec $c (6+$i*2.67) 11 2.7 14 $null;$i++};Rec $null 6 11 16 14;Ell '#e8e8e8' 24 12 3 3;Ell '#e8e8e8' 24 18 3 3}),
+ @('Aircraft',{Poly '#9fb4c8' (16,2,18.5,6,18.5,12,30,17,30,20,18.5,18,18,25,22,28,22,30,16,28.5,10,30,10,28,14,25,13.5,18,2,20,2,17,13.5,12,13.5,6)}),
+ @('Power boat',{Poly $WINDOW (13,10,20,10,24,18,11,18);Poly '#ffffff' (3,18,30,18,25,26,7,26);Poly $SIGNAL (4.5,21,28,21,26.5,23.5,5.8,23.5) $null;Lin '#2f6fd0' 1.6 (2,28,7,27,12,29,17,27,22,29,30,27)}),
+ @('Car',{Poly $SIGNAL (2,17,7,16,11,9,21,9,25,16,30,18,30,24,2,24);Poly $WINDOW (9.5,16,12.3,11,15.2,11,15.2,16);Poly $WINDOW (16.8,16,16.8,11,20,11,22.8,16);Wheel 8.5 24 3.6;Wheel 23.5 24 3.6}),
+ @('Motorcycle',{Ell $null 2 16 11 11 '#1a1a1a' 2.2;Ell $null 19 16 11 11 '#1a1a1a' 2.2;Lin '#8a8a8a' 2 (7.5,21.5,12,15,19,15,24.5,21.5);Lin '#8a8a8a' 2 (19,15,20,8,23,8);Poly $SIGNAL (12,12,19,11,20,15,13,16);Lin '#1a1a1a' 2.4 (6,13,12,13);Rec '#777777' 13 17 5 4.5}),
+ @('Jeep',{Poly '#2f9e3f' (2,15,18,15,18,14,29,15,30,24,2,24);Lin '#1a1a1a' 1.6 (18,14,16,7,4,7,4,15);Poly $WINDOW (16.3,8.3,18,14,14,14,13,8.3) $null;Wheel 8 24 3.8;Wheel 24 24 3.8}),
+ @('RV',{Poly '#f7efd8' (2,7,24,7,24,11,28,12,30,18,30,24,2,24);Poly '#d98324' (2,17,30,17,30,19.5,2,19.5) $null;Rec $WINDOW 5 10 5.5 4.5;Rec $WINDOW 13 10 5.5 4.5;Poly $WINDOW (23,12,27,13,28.3,16.5,23,16.5);Wheel 8 24.3 3.4;Wheel 24 24.3 3.4}),
+ @('Pickup',{Poly $SIGNAL (2,16,15,16,17,9,23,9,26,15,30,17,30,24,2,24);Poly $WINDOW (17.5,15.5,18.8,11,22,11,24,15.5);Lin '#8a130c' 1 (3,18.5,15,18.5);Wheel 8 24 3.6;Wheel 24 24 3.6}),
+ @('Van',{Poly '#35a8e0' (2,8,21,8,27,15,30,17,30,24,2,24);Rec $WINDOW 4.5 10.5 5 4.8;Rec $WINDOW 11.5 10.5 5 4.8;Poly $WINDOW (18.5,10.5,20.3,10.5,24.5,15.3,18.5,15.3);Wheel 8 24 3.6;Wheel 24 24 3.6}),
+ @('Truck',{Rec '#5a3fc0' 1.5 6 19 17;Poly '#7a62d8' (21,11,27,11,30.5,17,30.5,24,21,24);Poly $WINDOW (23,13,26,13,28.3,17,23,17);Rec '#3a3a3a' 1.5 22.5 29 2 $null;Wheel 6.5 24.8 3.1;Wheel 13 24.8 3.1;Wheel 25.5 24.8 3.1}),
+ @('Digipeater',{Star 16 16 14.5 6 0.577 '#1fa032'}),
+ @('Gateway',{Poly '#1a1a1a' (16,1,31,16,16,31,1,16);Poly '#ffd83a' (16,5,27,16,16,27,5,16) $null;Txt 'G' '#1a1a1a' 15 16.3 16.8}),
+ @('Weather',{Ell '#1f3fd0' 1.5 1.5 29 29;Txt 'WX' '#ffffff' 14.5 16.3 17}),
+ @('Runner',{Ell '#e8b088' 18 2.5 6 6;Lin '#2f6fd0' 4.2 (19,11,15,18);Lin '#e8b088' 2.4 (18.5,11,24,14.5,27.5,11.5);Lin '#e8b088' 2.4 (18,10.5,11.5,10.5,8.5,15);Lin '#1a1a1a' 2.8 (15.5,19,20.5,22.5,18.5,29);Lin '#1a1a1a' 2.8 (15,19,11,24.5,4.5,24.5)}),
+ @('Triangle',{Poly $SIGNAL (16,4,30,28,2,28)})
+)
+Part 'P_ICON' {
+  foreach ($d in $art) {
+    $big = Canvas 256 256 $TILE; $g.TextRenderingHint = 'AntiAlias'; $g.ScaleTransform(8, 8); & $d[1]
+    $b = Canvas 32 32 $TILE; $g.InterpolationMode = 'HighQualityBicubic'; $g.PixelOffsetMode = 'HighQuality'; $g.DrawImage($big, 0, 0, 32, 32)
+    $null = $parts.Add($b); [Px]::Pic($b, $ms, $false) } }
+
 [IO.File]::WriteAllBytes($Out, $ms.ToArray())
 "total $($ms.Length) bytes -> $Out"
-foreach ($c in @('PANEL', $PANEL), @('KEY', $KEY), @('HUB', $HUB), @('AMBER', '#ffb43c'), @('GREY', '#9aa3ae'), @('LIGHT', '#e6eaf0')) { $q = C $c[1]; "C_{0,-6} = `${1:X4}    ' {2}" -f $c[0], [Px]::C565($q.R, $q.G, $q.B), $c[1] }
+foreach ($c in @('PANEL', $PANEL), @('KEY', $KEY), @('HUB', $HUB), @('AMBER', '#ffb43c'), @('GREY', '#9aa3ae'), @('LIGHT', '#e6eaf0'), @('TILE', $TILE)) { $q = C $c[1]; "C_{0,-6} = `${1:X4}    ' {2}" -f $c[0], [Px]::C565($q.R, $q.G, $q.B), $c[1] }
 if ($Preview) {
   $s = New-Object Drawing.Bitmap 760, 700; $g = [Drawing.Graphics]::FromImage($s); $g.Clear([Drawing.Color]::DimGray); $x = 0; $y = 0; $rh = 0
   foreach ($b in $parts) { if ($x + $b.Width + 2 -gt 760) { $x = 0; $y += $rh + 2; $rh = 0 }; $g.DrawImage($b, $x, $y, $b.Width, $b.Height); $x += $b.Width + 2; $rh = [Math]::Max($rh, $b.Height) }
