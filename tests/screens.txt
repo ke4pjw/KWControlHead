@@ -2,6 +2,7 @@
 #
 #   [name]        a test: the hidden screen starts empty (radio just switched on, greeting over)
 #   +name         first the frames of that other test
+#   two spaces, then "touch xxx yyy": a touch at x,y; only what an empty spot does, no key is sent
 #   two spaces, then a frame: tag and text; \hh is a byte in hex, a space at the end is \20
 #
 # The frames were recorded from a TM-D700A; calls and texts of other stations are made up.
@@ -280,6 +281,22 @@
 [lock_key_pressed]
 +lock
   g
+
+[lock_touch_empty]
++lock
+  touch 300 140
+
+[lock_touch_softkey]
++lock
+  touch 290 300
+
+[lock_touch_f]
++lock
+  touch 040 300
+
+[home_touch_empty]
++home
+  touch 300 140
 
 [lock_func]
 +home

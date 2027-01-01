@@ -172,6 +172,17 @@ pub side_keys() : p
   return @side_lb
 
 
+pub blank_touch() : yes
+
+  '' The display was touched where there is no key.  While locked, the deck answers only real keys
+  '' with tag g, so show the hint how to unlock here.  TRUE = draw again.
+
+  if p_soft == @k_lock
+    unlock := true
+    t_unlock := getms()
+    return true
+
+
 pub unlocking() : yes
 
   '' For a skin: the hint how to unlock is showing.

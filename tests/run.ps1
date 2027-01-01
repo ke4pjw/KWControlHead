@@ -57,7 +57,7 @@ function Pump { $s = $p.ReadExisting(); if ($s) { $null = $rx.Append($s); if ($s
 function Run-Case($c) {
   $null = $rx.Clear(); $p.Write("TNEW`r"); $sent = New-Object Collections.Queue; $open = 5; $acked = 0
   $sw = [Diagnostics.Stopwatch]::StartNew()
-  $lines = @($c.frames | ForEach-Object { "TFEED $_`r" }) + "TDRAW $($c.name)`r"
+  $lines = @($c.frames | ForEach-Object { if ($_ -match '^touch \d{3} \d{3}$') { "TTOUCH $($_.Substring(6))`r" } else { "TFEED $_`r" } }) + "TDRAW $($c.name)`r"
   foreach ($l in $lines) {
     while ($open + $l.Length -gt 380) {
       Pump; if ($sw.ElapsedMilliseconds -gt 5000) { return $null }

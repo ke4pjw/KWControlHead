@@ -60,6 +60,15 @@ pub draw(blink) : h
   return checksum(scr.buffer(), scr.FB_BYTES / 4)
 
 
+pub touch(x, y)
+
+  '' Touch the screen; only what an empty spot does, keys are not sent.
+
+  scr.draw(false)                                              ' touch areas are those last drawn
+  if scr.touch_key(x, y) == 0
+    scr.blank_touch()
+
+
 pub touch_map() : h, p_keys | x, y, k, i, n
 
   '' Checksum of the keys all over the screen last drawn, and the different keys in the order met

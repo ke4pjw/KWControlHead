@@ -282,6 +282,13 @@ pri inject(box, tag, p_payload, len, total) : ok | t
   return true
 
 
+pub answer(c) : ok
+
+  '' Send the deck one bare byte: the answer to its heartbeat when no head is connected.
+
+  return inject(5, c, 0, 0, 1)
+
+
 pub inject_head(tag, p_payload, len) : ok
 
   '' Queue one BODY->HEAD frame, as if the deck had sent it: changes only the real head's display.

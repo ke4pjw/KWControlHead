@@ -23,6 +23,7 @@
 ''     TNEW, TFEED <frame>, TDRAW <name>, TDUMP 0|1
 ''                       regression tests on a hidden screen: start over, give it a deck
 ''                       frame, print checksums and touch keys, send its picture
+''     TTOUCH xxx yyy    ... touch it at x,y: only what an empty spot does, no key is sent
 ''     TSPEED            how fast the twin meters are drawn: both needles swing for 3 s, then stand still
 ''     TAP xxx yyy       act as if the display were touched at x,y (decimal)
 ''     HOLD xxx yyy      the same, as a long press
@@ -54,6 +55,8 @@ con
   PRESS_MS = 100                                               ' KEY and TAP: time from press to release
   HOLD_MS  = 930                                               ' long press adds $10 to the keycode
   SETTLE_MS = 30                                               ' contact this long before the position is read
+  ANSWER_MS = 60                                               ' a head that has not answered the heartbeat by then is not there
+  ANSWER_GAP = 300                                             ' ... and no more often: a sleeping deck echoes every byte
   LIFT_MS  = 60                                                ' released this long = finger is up (pen contacts chatter)
   BAND_H   = 16                                                ' rows compared/sent at a time
 
@@ -88,6 +91,8 @@ var
   long  want_demo, demo_tries, t_demo                          ' demo mode wanted; switch attempts left; next one
   long  held                                                   ' button to report as held at the next power-on
   long  shown_test                                             ' redraw after a SHOW command
+  long  ping, t_ping, t_answer                                 ' deck's heartbeat still to be answered, since when
+  long  standing_in                                            ' no head: the P2 answers it
   long  skin_on                                                ' twin meters chosen for the main screen
   long  skin_up                                                ' ... and on the display now
 
@@ -116,6 +121,7 @@ pub main() | p, alive, dirty, blink, t_blink
     shown_test := false
     if p := mitm.next_frame()
       dirty |= take_frame(p)
+      take_ping(p)
       show_frame(p)
     elseif (getct() - alive) >= (clkfreq * 5)
       alive := getct()
@@ -147,6 +153,35 @@ pub main() | p, alive, dirty, blink, t_blink
     if LCD_ON
       check_touch()
     check_demo()
+    check_ping()
+
+
+pri take_ping(^mitm.rxframe pf)
+
+  '' Deck and head exchange bare bytes all the time.  Without an answer the deck goes back to
+  '' sleep about 1.2 s after power-on.  Anything from a real head counts as its answer.
+
+  if pf.dir == mitm.DIR_HEAD
+    ping := 0
+    if standing_in
+      standing_in := false
+      term.fstr0(string("HEAD present\r\n"))
+  elseif powered and (pf.attr & (mitm.ATTR_KEEPALIVE | mitm.ATTR_CR))
+    ping := pf.payload[0]
+    t_ping := getms()
+
+
+pri check_ping()
+
+  '' Answer in place of a missing head.  (Junk from an open P3 would look like a head: pull it up.)
+
+  if ping and ((getms() - t_ping) >= ANSWER_MS) and ((getms() - t_answer) >= ANSWER_GAP)
+    ifnot standing_in
+      standing_in := true
+      term.fstr1(string("HEAD absent: answering %.2x\r\n"), ping)
+    mitm.answer(ping)
+    t_answer := getms()
+    ping := 0
 
 
 pri take_frame(^mitm.rxframe pf) : changed
@@ -425,7 +460,9 @@ pri check_touch() | now, x, y
             t_x := x
             t_y := y
             t_state := 2
-            if t_key and (t_key <> scr.KEY_PWR)
+            if t_key == 0
+              shown_test |= scr.blank_touch()
+            elseif t_key <> scr.KEY_PWR
               touch_send(t_key)
   elseif t_state and ((now - t_last) >= LIFT_MS)
     if t_key and (t_state >= 2)
@@ -546,6 +583,10 @@ pri run_cmd() | ok, a, b, p_keys
     tst.feed(@cmd + 6, cmdlen - 6)
     term.tx(".")                                               ' the PC paces itself by these
     return
+  elseif (cmdlen == 14) and prefix(string("TTOUCH ")) and ((a := dec3(7)) >= 0) and ((b := dec3(11)) >= 0)
+    tst.touch(a, b)
+    term.tx(".")
+    return
   elseif (cmdlen >= 7) and prefix(string("TDRAW "))
     b := tst.draw(true)
     ok := tst.draw(false)
@@ -598,7 +639,11 @@ pri run_cmd() | ok, a, b, p_keys
   elseif (cmdlen == 11) and prefix(string("TAP ")) and ((a := dec3(4)) >= 0) and ((b := dec3(8)) >= 0)
     a := key_at(a, b)
     term.fstr1(string("TAP key %d\r\n"), a)
-    ok := press(a)
+    if a
+      ok := press(a)
+    else
+      ok := scr.blank_touch()
+      shown_test |= ok
   elseif (cmdlen == 7) and prefix(string("BG ")) and ((a := hex2(3)) >= 0) and ((b := hex2(5)) >= 0)
     lcd.setBGcolor((a << 8) | b)
     repaint()
