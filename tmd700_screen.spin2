@@ -71,6 +71,7 @@ con { internal }
   FREQ_TOP = 104                                               ' touching the frequency selects that band
   FREQ_BOT = 200
   SPLASH_MS = 2_200                                            ' power-on greeting, as long as on the head
+  UNLOCK_MS = 2_000                                            ' how to unlock, after a locked key; same
   LONG_Y  = 72                                                 ' long text: first line, line pitch
   LONG_DY = 43
 
@@ -108,10 +109,13 @@ var
   byte  vis_ch                                                 ' channel measured last
   byte  sides                                                  ' bands currently touchable
   byte  lefts, rights                                          ' side keys on screen: bit = row
+  byte  side_lb[6]                                             ' their labels: left 3, right 3
+  long  plain                                                  ' main screen without a popup drawn last
   long  p_soft                                                 ' current bottom labels (6 x 6 chars)
   byte  soft[36]                                               ' bottom labels made up by soft_row()
   long  p_extra                                                ' label of the seventh bottom key, 0 = none
   long  splash, t_splash                                       ' greeting showing, since when
+  long  unlock, t_unlock                                       ' locked key pressed, when
   byte  num[8]
   byte  posbuf[SLOT]
 
@@ -128,6 +132,7 @@ pub start()
   lst_hl := dx_hl := ms_hl := 0
   clear_vis()
   splash := false
+  unlock := false
   lefts := rights := 0
   p_extra := 0
   p_soft := @k_none
@@ -137,6 +142,41 @@ pub start()
 pub buffer() : p
 
   return @fb
+
+
+pub main_view() : yes
+
+  '' TRUE when draw() last drew the main screen, the one a skin can show in another way.
+
+  return plain
+
+
+pub tags() : p
+
+  '' For a skin: the deck's values, SLOT bytes per tag from TAG_LO.
+
+  return @st
+
+
+pub soft_keys() : p
+
+  '' For a skin: labels of the bottom keys, 6 x 6 characters.
+
+  return p_soft
+
+
+pub side_keys() : p
+
+  '' For a skin: labels (LB_...) of the side keys, left 3 and right 3.
+
+  return @side_lb
+
+
+pub unlocking() : yes
+
+  '' For a skin: the hint how to unlock is showing.
+
+  return unlock
 
 
 pub skip_splash()
@@ -202,6 +242,11 @@ pub feed(p, len) | t, i
     return
   t := byte[p]
   if (t < TAG_LO) or (t > TAG_HI)
+    return
+
+  if t == "g"                                                  ' locked key pressed; no frame ends this
+    unlock := true
+    t_unlock := getms()
     return
 
   if t == "`" and len >= 2                                     ' packet detail field
@@ -300,6 +345,8 @@ pub draw(blink) | s
   lefts := 0
   rights := 0
   p_extra := 0
+  plain := false
+  bytefill(@side_lb, LB_NONE, 6)
 
   if byte[tag("0")] <> "1"                                     ' radio off: only the power key
     sides := true
@@ -423,6 +470,7 @@ pri draw_main(blink) | e, m, i, popup
 
   m := byte[tag("4")]
   popup := byte[tag("T")] == "1"
+  plain := not popup and not sky_command() and (m <> "C")
   e := byte[tag("=")] & 7                                      ' bit0 PTT on B, bit1 CTRL on B, bit2 single
 
   if m == "C"                                                 ' popup keys; the text comes and goes with tag T
@@ -479,6 +527,11 @@ pri main_keys(m)
                return
     "9", "E" : p_soft := @k_lock                               ' locked: F stays usable for unlocking
                text(216, SOFT_Y + 14, string("LOCK"), 4, 2, 2)
+               if unlock
+                 if (getms() - t_unlock) < UNLOCK_MS
+                   text(276, SOFT_Y + 14, string("OFF :[F]", G_ARR_R, "[MHz]"), 14, 2, 2)
+                 else
+                   unlock := false
                return
     other    : soft_row(0)
                side_key(0, 0, LB_CALL)
@@ -1136,6 +1189,7 @@ pri label_len(p) : n | i
 
 pri side_key(right, row, label) | x
 
+  side_lb[(right ? 3 : 0) + row] := label
   if right
     rights |= 1 << row
   else

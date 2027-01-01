@@ -1,0 +1,709 @@
+'' =================================================================================================
+''
+''   File....... tmd700_skin.spin2
+''   Purpose.... "Twin meters": another look for the main screen of the TM-D700 head, with an
+''              analog-looking meter per band.  In colour, 480x320.  Draws tile by tile into one
+''              buffer; no I/O and no display driver: the caller sends each tile on.
+''   Author.... Terry (KE4PJW) / ke4pjw  --  built with Claude Code
+''   Target.... P2, spinc.exe   (no library deps; needs tmd700_skin_twin.dat, tools/skin_twin.ps1)
+''
+''   USAGE:
+''     skin.start()
+''     scr.draw(blink)                      ' tmd700_screen keeps the deck's values and the touch keys
+''     if scr.main_view()
+''       skin.view(scr.tags(), scr.soft_keys(), scr.side_keys(), scr.unlocking(), scr.backlight())
+''       skin.tick()                        ' often: moves the needles; TRUE = something to draw
+''       repeat while skin.next_tile(blink) ' (the last tile must have been sent before this)
+''         x, y, w, h, p := skin.tile()     ' p -> RGB565 words, STRIDE bytes per row
+''
+''   The meters show the deck's level 0..7 (tags L, M) and nothing finer; the needle's movement in
+''   between is ours.  The S scale is decoration: the deck's levels are not calibrated.
+''   When transmitting the same tags give the power setting: 2 low, 5 medium, 7 high.
+''
+''   Lettering made from Cascadia Mono, copyright Microsoft Corporation, SIL Open Font License 1.1.
+''
+'' =================================================================================================
+
+
+con { public }
+
+  DIAL_X0 = 60                                                 ' both dials: where a long touch changes the skin
+  DIAL_X1 = 420
+  DIAL_Y0 = 118
+  DIAL_Y1 = 244
+
+  C_PANEL = $18C4                                              ' RGB565, printed by tools/skin_twin.ps1
+  C_AMBER = $FD87
+
+
+con { internal }
+
+  TAG_LO  = "!"                                                ' layout of tmd700_screen's tag store
+  SLOT    = 128
+  LB_NONE = 18                                                 ' its last side key label
+  G_RIGHT = $06
+  G_PAGE  = $07
+  G_ARR_R = $1A
+  G_EMPTY = $1C
+  G_ASC   = $1D
+  G_STAR  = $1E
+  G_PM    = $1F
+
+  P_FACE   = 0                                                 ' parts of the .dat file, same order
+  P_SIDE   = 45_360
+  P_SOFT   = 51_632
+  P_LAMP   = 58_320
+  P_SMALL  = 67_728
+  P_MEDIUM = 77_488
+  P_LARGE  = 92_128
+  LAMP_LEN = 42 * 16 * 2
+
+  C_KEY   = $2987
+  C_HUB   = $18E4
+  C_GREY  = $9D15
+  C_LIGHT = $E75D
+
+  #0, F_SMALL, F_MEDIUM, F_LARGE                               ' lettering: 9 x 16, 11 x 20, 24 x 34
+
+  #0, T_STATUS, T_LEFT, T_RIGHT, T_BAND_A, T_BAND_B, T_DIAL_A, T_DIAL_B, T_GAP, T_SOFT, TILES
+
+  BUF_PX  = 180 * 126                                          ' largest tile
+
+  PIVOT_X = 90                                                 ' needle pivot in the dial tile
+  PIVOT_Y = 128
+  R_IN    = 26                                                 ' needle from the hub to just past the scale
+  R_OUT   = 93
+  SWEEP   = 82                                                 ' degrees from level 0 to 7, centered
+
+  STEP_MS = 33                                                 ' needle movement: time step
+  UNIT    = 1024                                               ' ... and fractions of a level
+
+
+var
+
+  long  buf[(BUF_PX + 1) / 2]
+  long  last[TILES]                                            ' checksum of what each tile was drawn from
+  long  idx                                                    ' next tile to look at
+  long  tx, ty, tw, th                                         ' tile in the buffer: place and size
+  long  px, py, pw, ph                                         ' part of it to send
+  long  dry, sum                                               ' TRUE = only take the checksum
+  long  p_st, softs, sides, unlock, level                    ' from view()
+  long  hide                                                   ' blink phase
+  long  pos[2], vel[2]                                         ' needles, 0..7 * UNIT
+  long  drawn[2]                                               ' position last drawn
+  long  bx0[2], by0[2], bx1[2], by1[2]                         ' part of the dial it covered
+  long  t_step
+  long  ramp_for                                               ' colours the ramp was made for
+  word  ramp[16]
+
+
+pub start()
+
+  longfill(@pos, 0, 2)
+  longfill(@vel, 0, 2)
+  t_step := getms()
+  invalidate()
+
+
+pub invalidate()
+
+  '' Something else was on the display: draw everything again.
+
+  longfill(@last, 0, TILES)
+  longfill(@drawn, -1, 2)
+  idx := 0
+
+
+pub view(p_tags, p_softkeys, p_sidekeys, unlocking, light)
+
+  p_st := p_tags
+  softs := p_softkeys
+  sides := p_sidekeys
+  unlock := unlocking
+  level := light
+
+
+pub tile() : x, y, w, h, p
+
+  '' The part of the display to send, after next_tile() said TRUE.
+
+  return tx + px, ty + py, pw, ph, @buf + (py * tw + px) * 2
+
+
+pub stride() : n
+
+  '' Bytes from one row to the next in the buffer.
+
+  return tw * 2
+
+
+pub tick() : moved | b, now
+
+  '' Move the needles; TRUE when one has to be drawn again.
+
+  now := getms()
+  if (now - t_step) > STEP_MS * 10                             ' not called for a while
+    t_step := now - STEP_MS
+  repeat while (now - t_step) >= STEP_MS
+    t_step += STEP_MS
+    repeat b from 0 to 1
+      swing(b)
+  return (place(0) <> drawn[0]) or (place(1) <> drawn[1])
+
+
+pub settle() | b
+
+  '' Needles at rest where they belong (tests).
+
+  repeat b from 0 to 1
+    pos[b] := target(b)
+    vel[b] := 0
+
+
+pri target(b) : t
+
+  t := byte[tag(b ? "M" : "L")] - "0"
+  t := (t >= 0) and (t <= 7) ? t * UNIT : 0
+
+
+pri swing(b) | d
+
+  '' A sprung, damped needle: quick up with a small overshoot, slow down.
+
+  d := target(b) - pos[b]
+  if (abs(d) < 8) and (abs(vel[b]) < 8)
+    pos[b] := target(b)
+    vel[b] := 0
+    return
+  if d > 0
+    vel[b] += (d * 55 - vel[b] * 142) / 256
+  else
+    vel[b] += (d * 12 - vel[b] * 90) / 256
+  pos[b] := 0 #> (pos[b] + vel[b]) <# (7 * UNIT + UNIT / 4)
+
+
+pri place(b) : n
+
+  return pos[b] / 8                                            ' finer steps can't be seen
+
+
+pub next_tile(blink) : yes | t, b, old
+
+  '' Draw the next tile that changed; FALSE when there is none left.
+
+  hide := blink
+  repeat while idx < TILES
+    t := idx++
+    dry := true
+    sum := $811C9DC5 ^ level
+    paint(t)
+    b := t - T_DIAL_A
+    old := last[t]
+    if (sum == old) and not (((b == 0) or (b == 1)) and (place(b) <> drawn[b]))
+      next
+    last[t] := sum
+    dry := false
+    paint(t)
+    px := 0
+    py := 0
+    pw := tw
+    ph := th
+    if (b == 0) or (b == 1)
+      if has_dial(b)
+        needle(b, sum == old)
+      drawn[b] := place(b)
+    if level < 4
+      dim(@buf, tw * th, lookupz(level : 40, 70, 115, 175))
+    return true
+  idx := 0
+
+
+pub checksum() : h
+
+  '' Of the whole tile in the buffer (tests).
+
+  return hash(@buf, tw * th)
+
+
+pri hash(p, n) : h | v
+
+  org
+.px             rdword  v, p
+                add     p, #2
+                rol     h, #5
+                xor     h, v
+                add     h, ##$9E37_79B9
+                djnz    n, #.px
+  end
+
+
+' ---- tiles ----
+
+pri tag(t) : p
+
+  return p_st + (t - TAG_LO) * SLOT
+
+
+pri paint(t)
+
+  case t
+    T_STATUS           : status()
+    T_LEFT, T_RIGHT    : side_column(t - T_LEFT)
+    T_BAND_A, T_BAND_B : band(t - T_BAND_A)
+    T_DIAL_A, T_DIAL_B : dial(t - T_DIAL_A)
+    T_GAP              : panel(60, 244, 360, 30)
+    T_SOFT             : bottom_keys()
+
+
+pri status() | p
+
+  '' Top line, as draw_status() in tmd700_screen.
+
+  panel(0, 0, 480, 26)
+  if byte[tag("5")] & 2
+    text(6, 4, string("MUTE"), 4, F_MEDIUM, C_AMBER, C_PANEL)
+  p := tag("7")                                                ' programmable memory in use
+  if byte[p][0] >= "1" and byte[p][0] <= "5"
+    if byte[p][1] == "0"
+      char(425, 4, G_RIGHT, F_MEDIUM, C_AMBER, C_PANEL)
+    text(438, 4, string("PM"), 2, F_MEDIUM, C_AMBER, C_PANEL)
+    char(460, 4, byte[p][0], F_MEDIUM, C_AMBER, C_PANEL)
+  if (byte[tag("2")] == "0") or (byte[tag("2")] == "4")        ' TNC off
+    return
+  if byte[tag("6")][1] == "2"
+    text(310, 4, string("GPS"), 3, F_MEDIUM, C_GREY, C_PANEL)
+  if byte[tag("3")] == "2"
+    text(88, 4, string("TNC PKT"), 7, F_MEDIUM, C_GREY, C_PANEL)
+  else
+    text(88, 4, string("TNC APRS"), 8, F_MEDIUM, C_GREY, C_PANEL)
+    p := tag("m")
+    if byte[p][0] and ((byte[p][0] <> "0") or (byte[p][1] <> "0"))
+      char(196, 4, G_PAGE, F_MEDIUM, C_AMBER, C_PANEL)
+      text(210, 4, p, 2, F_MEDIUM, C_AMBER, C_PANEL)
+  text(354, 4, (byte[tag("6")][2] == "2") ? string("9600") : string("1200"), 4, F_MEDIUM, C_GREY, C_PANEL)
+
+
+pri side_column(right) | i, k, x, p, n
+
+  '' CALL, VFO, MR on the left, PWR, PM, MNU on the right, or what [F] makes of them.
+
+  panel(right * 420, 26, 60, 248)
+  x := right ? 3 : 1
+  repeat i from 0 to 2
+    k := byte[sides][right * 3 + i]
+    if k < LB_NONE
+      picture(x, 2 + i * 64, 56, 56, P_SIDE)
+      p := @side_names + k * 6
+      n := strsize(p)
+      text(x + (56 - n * 11) / 2, 20 + i * 64, p, n, F_MEDIUM, C_LIGHT, C_KEY)
+  if right and (byte[sides][3] < LB_NONE) and (byte[tag("5")] & 1)    ' automatic band change on
+    text(3, 200, string("A.B.C"), 5, F_MEDIUM, C_AMBER, C_PANEL)
+
+
+pri bottom_keys() | i, p, n, x
+
+  panel(0, 274, 480, 46)
+  repeat i from 0 to 5
+    p := softs + i * 6
+    n := 6
+    repeat while n and (byte[p][n - 1] == " ")
+      n--
+    if n
+      x := i * 80 + 2
+      picture(x, 1, 76, 44, P_SOFT)
+      text(x + (76 - n * 11) / 2, 13, p, n, F_MEDIUM, C_LIGHT, C_KEY)
+  if (byte[tag("4")] == "9") or (byte[tag("4")] == "E")
+    text(216, 13, string("LOCK"), 4, F_MEDIUM, C_AMBER, C_PANEL)
+    if unlock
+      text(271, 13, string("OFF :[F]", G_ARR_R, "[MHz]"), 14, F_MEDIUM, C_AMBER, C_PANEL)
+
+
+pri shows(b) : yes | e
+
+  '' Is this band on the display?  (single band display: only the one with PTT)
+
+  e := byte[tag("=")] & 7
+  return ((e & 4) == 0) or ((e & 1) == b)
+
+
+pri has_dial(b) : yes
+
+  return shows(b) and not ((b == 0) and (byte[tag("V")] == "1"))
+
+
+pri band(b) | e, c, p, i, m, x
+
+  '' Name, signs, frequency, lamps, channel.  As draw_band() in tmd700_screen.
+
+  panel(60 + b * 180, 26, 180, 92)
+  ifnot shows(b)
+    return
+  e := byte[tag("=")] & 7
+
+  p := tag(b ? "S" : "R")                                      ' name
+  m := mask(b ? "Y" : "X")
+  repeat i from 1 to 8
+    if byte[p][i] == 0
+      quit
+    ifnot (m >> (i - 1)) & 1
+      char(3 + (i - 1) * 9, 4, byte[p][i], F_SMALL, C_AMBER, C_PANEL)
+
+  if (byte[tag("2")] <> "0") and (byte[tag("2")] <> "4")       ' data band
+    c := byte[tag("[")] & 3
+    if (c == b) or (c >= 2)
+      block(78, 4, 9, 16, C_GREY)
+      char(78, 4, "D", F_SMALL, C_PANEL, C_GREY)
+  case byte[tag(b ? "A" : "@")]                                ' tone
+    "1" : text(91, 4, string("T"), 1, F_SMALL, C_GREY, C_PANEL)
+    "2" : text(91, 4, string("CT"), 2, F_SMALL, C_GREY, C_PANEL)
+    "3" : text(91, 4, string("DCS"), 3, F_SMALL, C_GREY, C_PANEL)
+  case byte[tag(b ? "E" : "D")]                                ' shift
+    "1" : char(121, 4, "+", F_SMALL, C_GREY, C_PANEL)
+    "2" : char(121, 4, "-", F_SMALL, C_GREY, C_PANEL)
+    "4" : char(121, 4, G_PM, F_SMALL, C_GREY, C_PANEL)
+  case byte[tag(b ? "G" : "F")]                                ' reverse
+    "1" : char(134, 4, "R", F_SMALL, C_GREY, C_PANEL)
+    "2" : char(134, 4, G_ASC, F_SMALL, C_GREY, C_PANEL)
+  case byte[tag(b ? "C" : "B")]                                ' power
+    "0" : char(149, 4, "H", F_SMALL, C_GREY, C_PANEL)
+    "1" : char(149, 4, "M", F_SMALL, C_GREY, C_PANEL)
+    "2" : char(149, 4, "L", F_SMALL, C_GREY, C_PANEL)
+  p := tag(b ? "Q" : "P")
+  if byte[p][0] & 1
+    char(164, 4, G_STAR, F_SMALL, C_GREY, C_PANEL)
+
+  if byte[p][0] & 4                                            ' memory channel
+    char(136, 66, G_RIGHT, F_SMALL, C_AMBER, C_PANEL)
+  elseif byte[p][0] & 2
+    char(136, 66, G_EMPTY, F_SMALL, C_AMBER, C_PANEL)
+  if not ((byte[p][0] & 8) and hide)
+    text(147, 66, p + 1, 3, F_SMALL, C_AMBER, C_PANEL)
+
+  c := byte[tag(b ? "K" : "J")]                                ' lamps
+  picture(3, 66, 42, 16, P_LAMP + ((c == "1") ? 3 : 0) * LAMP_LEN)
+  picture(47, 66, 42, 16, P_LAMP + ((c == "2") ? 4 : 1) * LAMP_LEN)
+  if (e & 1) == b
+    picture(91, 66, 42, 16, P_LAMP + 5 * LAMP_LEN)
+  elseif ((e >> 1) & 1) == b
+    picture(91, 66, 42, 16, P_LAMP + 6 * LAMP_LEN)
+  else
+    picture(91, 66, 42, 16, P_LAMP + 2 * LAMP_LEN)
+
+  p := tag(b ? "O" : "N")                                      ' frequency: flag, 7 large characters, 2 small
+  m := mask(b ? "I" : "H")
+  x := 3
+  repeat i from 1 to 9
+    c := byte[p][i]
+    if c == 0
+      quit
+    if i > 7
+      ifnot (m >> (i - 1)) & 1
+        char(x, 42, c, F_SMALL, C_AMBER, C_PANEL)
+      x += 9
+    elseif c == "."
+      ifnot (m >> (i - 1)) & 1
+        char(x - 6, 24, c, F_LARGE, C_AMBER, C_PANEL)
+      x += 12
+    elseif (c == $12) or (c == $15)                            ' small "12"; AM
+      ifnot (m >> (i - 1)) & 1
+        text(x, 42, (c == $12) ? string("12") : string("_ "), 2, F_SMALL, C_AMBER, C_PANEL)
+      x += (c == $12) ? 24 : 12
+    else
+      ifnot (m >> (i - 1)) & 1
+        char(x, 24, c, F_LARGE, C_AMBER, C_PANEL)
+      x += 24
+
+
+pri mask(t) : m | i, p
+
+  '' Blinking characters now hidden: bit n = character n (tags H, I, X, Y).
+
+  if hide
+    p := tag(t)
+    repeat i from 2 to 0
+      m := (m << 4) | ((byte[p][i] - "0") & $F)
+
+
+pri dial(b) | i, p, c
+
+  '' Meter without its needle; a notice of the TNC (tag V, 2 lines of 11) takes the place of band A's.
+
+  if has_dial(b)
+    panel(60 + b * 180, 118, 180, 126)
+    picture(0, 0, 180, 126, P_FACE)
+    char(PIVOT_X - 5, 101, "A" + b, F_MEDIUM, C_LIGHT, C_HUB)
+    return
+  panel(60 + b * 180, 118, 180, 126)
+  if shows(b)
+    p := tag("V") + 2
+    repeat i from 0 to 21
+      c := byte[p][i]
+      if c == 0
+        quit
+      ifnot (c == G_RIGHT) and hide
+        char(29 + (i // 11) * 11, (i < 11) ? 40 : 66, c, F_MEDIUM, C_AMBER, C_PANEL)
+
+
+pri needle(b, partly) | a, s, c, t, hw, y0, y1, xa, xb, x0, x1
+
+  '' Needle and its shadow over the dial in the buffer.  partly = the rest of the dial is on the
+  '' display already: send only where the needle was and is.
+
+  a := pos[b] * SWEEP / 7 - SWEEP * UNIT / 2                   ' degrees * UNIT from upright
+  c := (a + 360 * UNIT) // (360 * UNIT)                        ' (positive: the CORDIC takes no other)
+  s := qsin(65536, c, 360 * UNIT)
+  c := qcos(65536, c, 360 * UNIT)
+  t := muldiv64(abs(s), 65536, c)                              ' 16.16 dots sideways per row
+  if s < 0
+    t := -t
+  hw := muldiv64(256, 65536, c)                                ' half its width along a row, 8.8
+  y0 := PIVOT_Y - (R_OUT * c) >> 16
+  y1 := PIVOT_Y - (R_IN * c) >> 16
+
+  streak(@buf + (y0 + 2) * 360, y1 - y0, (PIVOT_X + 2) << 16 + (PIVOT_Y - y0) * t - t / 2, t, hw + 200, 70)
+  streak(@buf + y0 * 360, y1 - y0, PIVOT_X << 16 + (PIVOT_Y - y0) * t - t / 2, t, hw + 128, 255)
+
+  xa := PIVOT_X + (R_OUT * s) sar 16
+  xb := PIVOT_X + (R_IN * s) sar 16
+  x0 := (xa <# xb) - 5
+  x1 := (xa #> xb) + 7
+  y1 := (y1 + 3) <# th
+  if partly
+    px := x0 <# bx0[b]
+    py := y0 <# by0[b]
+    pw := (x1 #> bx1[b]) - px
+    ph := (y1 #> by1[b]) - py
+  bx0[b] := x0
+  by0[b] := y0
+  bx1[b] := x1
+  by1[b] := y1
+
+
+pri streak(p, rows, x, slope, reach, strength) | n, q, d, f, v
+
+  '' Darken a slanting line in a 180 dots wide RGB565 picture.  p -> first row; x = its middle
+  '' there, 16.16; reach = half width + half a dot, 8.8; strength 255 = black.
+
+  org
+.row            mov     q, x
+                sar     q, #16
+                sub     q, #3                           ' seven dots around the middle
+                mov     n, #7
+.dot            mov     d, q
+                shl     d, #16
+                add     d, ##$8000                      ' middle of the dot
+                sub     d, x
+                abs     d
+                shr     d, #8
+                mov     f, reach
+                subs    f, d                    wcz
+        if_be   jmp     #.next
+                fle     f, #255
+                mul     f, strength
+                shr     f, #8
+                xor     f, #255                         ' brightness left
+                mov     d, f
+                shl     d, #8
+                or      d, f
+                shl     d, #8
+                or      d, f
+                shl     d, #8
+                mov     f, q
+                shl     f, #1
+                add     f, p
+                rdword  v, f
+                rgbexp  v
+                mulpix  v, d
+                rgbsqz  v
+                wrword  v, f
+.next           add     q, #1
+                djnz    n, #.dot
+                sub     x, slope
+                add     p, ##360
+                djnz    rows, #.row
+  end
+
+
+' ---- drawing, or only adding to the checksum when dry ----
+
+pri mix(v)
+
+  sum := (sum ^ v) * 16_777_619
+
+
+pri panel(x, y, w, h)
+
+  '' Start a tile.
+
+  tx := x
+  ty := y
+  tw := w
+  th := h
+  ifnot dry
+    wordfill(@buf, C_PANEL, w * h)
+
+
+pri picture(x, y, w, h, part) | p, q
+
+  if dry
+    mix(part)
+    return
+  p := @parts + part
+  q := @buf + (y * tw + x) * 2
+  if w == tw
+    wordmove(q, p, w * h)
+    return
+  repeat h
+    wordmove(q, p, w)
+    p += w * 2
+    q += tw * 2
+
+
+pri block(x, y, w, h, colour) | q
+
+  if dry
+    mix(colour)
+    return
+  q := @buf + (y * tw + x) * 2
+  repeat h
+    wordfill(q, colour, w)
+    q += tw * 2
+
+
+pri text(x, y, p, n, font, fg, bg)
+
+  '' Up to n characters of a string.
+
+  repeat n
+    if byte[p] == 0
+      quit
+    char(x, y, byte[p++], font, fg, bg)
+    x += lookupz(font : 9, 11, 24)
+
+
+pri char(x, y, c, font, fg, bg) | w, h, p
+
+  '' One character on a background that is bg already: its empty dots are left alone.
+
+  if dry
+    mix(x << 16 | y << 8 | c)
+    mix(fg << 16 | bg)
+    return
+  if c == " "
+    return
+  if (x < 0) or (y < 0)
+    return
+  if font == F_LARGE
+    w, h := 24, 34
+    if (c >= "a") and (c <= "z")
+      c -= $20
+    if (c < $20) or (c > $5F)
+      return
+    p := @parts + P_LARGE + (c - $20) * 408
+  else
+    if c == $DF                                                ' degree sign, kept at the end
+      c := $7F
+    if (c < $06) or (c > $7F)
+      return
+    if font == F_SMALL
+      w, h := 9, 16
+      p := @parts + P_SMALL + (c - $06) * 80
+    else
+      w, h := 11, 20
+      p := @parts + P_MEDIUM + (c - $06) * 120
+  if (x + w > tw) or (y + h > th)
+    return
+  if ramp_for <> (fg << 16 | bg)
+    ramp_for := fg << 16 | bg
+    make_ramp(@ramp, fg, bg)
+  letter(p, @buf + (y * tw + x) * 2, w, h, (tw - w) * 2, @ramp)
+
+
+pri make_ramp(p, fg, bg) | n, a, u, v
+
+  '' 16 shades from background to ink.
+
+  org
+                rgbexp  fg
+                rgbexp  bg
+                mov     n, #0
+.shade          mov     a, n
+                mul     a, #17
+                call    #.spread
+                mov     u, fg
+                mulpix  u, a
+                mov     a, #15
+                sub     a, n
+                mul     a, #17
+                call    #.spread
+                mov     v, bg
+                mulpix  v, a
+                addpix  u, v
+                rgbsqz  u
+                wrword  u, p
+                add     p, #2
+                add     n, #1
+                cmp     n, #16                  wz
+        if_nz   jmp     #.shade
+                jmp     #.done
+.spread         mov     v, a                            ' the same factor for red, green, blue
+                shl     a, #8
+                or      a, v
+                shl     a, #8
+                or      a, v
+                shl     a, #8
+                ret
+.done
+  end
+
+
+pri letter(p, q, w, h, skip, shades) | x, v, t
+
+  org
+.row            mov     x, #0
+.dot            testb   x, #0                   wc
+        if_nc   rdbyte  v, p
+        if_nc   add     p, #1
+                mov     t, v
+        if_nc   shr     t, #4
+                and     t, #15                  wz
+        if_nz   shl     t, #1
+        if_nz   add     t, shades
+        if_nz   rdword  t, t
+        if_nz   wrword  t, q
+                add     q, #2
+                add     x, #1
+                cmp     x, w                    wz
+        if_nz   jmp     #.dot
+                add     q, skip
+                djnz    h, #.row
+  end
+
+
+pri dim(p, n, light) | v
+
+  '' Dimmer: scale every dot by light / 255.
+
+  light := light << 24 | light << 16 | light << 8
+  org
+.dot            rdword  v, p
+                rgbexp  v
+                mulpix  v, light
+                rgbsqz  v
+                wrword  v, p
+                add     p, #2
+                djnz    n, #.dot
+  end
+
+
+dat { side key names, in the order of LB_ in tmd700_screen }
+
+side_names    byte  "CALL", 0, 0, "VFO", 0, 0, 0, "MR", 0, 0, 0, 0, "PM", 0, 0, 0, 0, "MNU", 0, 0, 0
+              byte  "C.IN", 0, 0, "M", G_RIGHT, "V", 0, 0, 0, "M.IN", 0, 0, "P.IN", 0, 0, "A.B.C", 0
+              byte  "TNC", 0, 0, 0, "DX", 0, 0, 0, 0, "CHAR", 0, 0, "A/a", 0, 0, 0, "USE", 0, 0, 0
+              byte  "UP5", 0, 0, 0, "DN5", 0, 0, 0, "PWR", 0, 0, 0
+
+dat { pictures and lettering }
+
+              alignl
+parts         file  "tmd700_skin_twin.dat"

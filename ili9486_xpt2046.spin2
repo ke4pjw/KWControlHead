@@ -41,6 +41,7 @@
 '' NB20210903  312  support combined SPI pins for LCD + touch controller
 '' NB20210903  313  button list added, buttonIsHit() window check
 '' Fork:
+'' TT20261231  410  blit16(), waitReady(): colour pictures
 '' TT20261221  400  ILI9486 shift-register board, shared bus, 16-bit words, blit1bpp
 
 
@@ -61,7 +62,7 @@ CON
   PIN_TCS               = 14    {O}     ' header 26  TP_CS   (CE1)
   PIN_TIRQ              = 15    {I}     ' header 11  TP_IRQ  pen-down, active low
 
-  LCD_SCK_HZ            = 10_000_000    ' LCD clock (Pi drivers run these boards at 16-32 MHz)
+  LCD_SCK_HZ            = 10_000_000    ' LCD clock.  14.3 and 20 MHz were tried: white screen
   TOUCH_SCK_HZ          =  2_000_000    ' XPT2046 clock (max ~2.5 MHz)
 
   TOUCH_SAMPLES         = 4             ' raw readings averaged per touch read
@@ -291,6 +292,20 @@ PUB blitFB(fb, fbstride, x, y, w, h)
 '' Copy region x,y,w,h of a screen-sized 1-bit frame buffer to the same place on screen.
 '' fbstride = bytes per frame-buffer row (60 for 480 pixels).
   blit1bpp(x, y, w, h, fb + y * fbstride + (x >> 3), fbstride, x & 7)
+
+PUB blit16(x, y, w, h, ptr, rowbytes)
+'' Draw a w*h picture of RGB565 words at screen x,y; rowbytes = distance of its rows in memory.
+'' Returns while the cog is still reading it: call waitReady() before changing the picture.
+  if w <= 0 or h <= 0
+    return
+  setWindow(x, y, x+w-1, y+h-1)
+  repeat while mailbox <> 0
+  mailbox1 := ptr
+  mailbox  := $87_00_0000 | (rowbytes & $FFFF)
+
+PUB waitReady()
+'' Wait until the last drawing command has finished
+  repeat while mailbox <> 0
 
 PUB drawLine(xs, ys, xe, ye, rgb) | i, x, y, dx, dy
   dx := xe - xs
@@ -550,6 +565,8 @@ wait            rdlong  data, ptra         wz           ' wait for something to 
         if_e    jmp     #paintIcon
                 cmp     command, #$86     wz            ' $86 1-bit bitmap region blit
         if_e    jmp     #blit
+                cmp     command, #$87     wz            ' $87 16-bit picture
+        if_e    jmp     #blit565
                 cmp     command, #$41     wz            ' $41 touch x,y
         if_e    jmp     #pollTouchXY
                 jmp     #done                           ' unknown: ignore
@@ -716,6 +733,34 @@ blit            mov     fg, colors
                 add     bitpos, #1
                 djnz    ctr, #.px
                 add     rowptr, stride
+                djnz    bh, #.row
+                jmp     #endlcd
+
+
+''+-----------------------------------------------------+
+''| Blit a picture of 16-bit pixels                     |
+''|   data  = $87<<24 | bytes per row                   |
+''|   data1 = hub pointer to the top-left pixel         |
+''+-----------------------------------------------------+
+blit565         mov     stride, data
+                zerox   stride, #15
+                getword bw, coordse, #1                 ' width  = xe - xs + 1
+                getword t1, coordss, #1
+                sub     bw, t1
+                add     bw, #1
+                getword bh, coordse, #0                 ' height = ye - ys + 1
+                getword t1, coordss, #0
+                sub     bh, t1
+                add     bh, #1
+                mov     data, #LCD_RAM_WRITE
+                call    #writecmd
+.row            mov     rowptr, data1
+                mov     ctr, bw
+.px             rdword  data, rowptr
+                add     rowptr, #2
+                call    #write16data
+                djnz    ctr, #.px
+                add     data1, stride
                 djnz    bh, #.row
                 jmp     #endlcd
 

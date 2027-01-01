@@ -23,8 +23,13 @@
 ''     TNEW, TFEED <frame>, TDRAW <name>, TDUMP 0|1
 ''                       regression tests on a hidden screen: start over, give it a deck
 ''                       frame, print checksums and touch keys, send its picture
+''     TSPEED            how fast the twin meters are drawn: both needles swing for 3 s, then stand still
 ''     TAP xxx yyy       act as if the display were touched at x,y (decimal)
 ''     HOLD xxx yyy      the same, as a long press
+''     SKIN 0|1          main screen like the Kenwood head, or with twin meters.  By hand: hold a
+''                       finger on the meters for a second
+''     TSKIN <name>      regression tests: checksums of the twin-meter picture of the hidden screen
+''     TSDUMP 0|1        ... and its picture: "SK x y " + runs of count, RGB565 in hex; "SK END"
 ''   Each command is answered with "CMD <text> -> ok / FAILED / rejected".
 ''
 '' =================================================================================================
@@ -60,6 +65,7 @@ obj
   scr  : "tmd700_screen"
   demo : "tmd700_demo"
   tst  : "tmd700_screentest"                                   ' hidden screen for the regression tests
+  skin : "tmd700_skin"                                         ' twin meters
   lcd  : "ili9486_xpt2046"
   term : "jm_fullduplexserial" | RXBUF_SIZE = 512                              ' buffered serial to the PC
 
@@ -67,6 +73,7 @@ obj
 var
 
   byte  linebuf[LINE_MAX]
+  byte  runs[scr.W * 6 + 1]                                    ' send_tile(): one row of a colour picture
   byte  cmd[CMD_MAX + 1]
   long  cmdlen
   long  last_emit_ms
@@ -81,12 +88,15 @@ var
   long  want_demo, demo_tries, t_demo                          ' demo mode wanted; switch attempts left; next one
   long  held                                                   ' button to report as held at the next power-on
   long  shown_test                                             ' redraw after a SHOW command
+  long  skin_on                                                ' twin meters chosen for the main screen
+  long  skin_up                                                ' ... and on the display now
 
 
 pub main() | p, alive, dirty, blink, t_blink
 
   mitm.start(mitm.MODE_PASS)
   scr.start()
+  skin.start()
   if LCD_ON
     lcd.Start(scr.W, scr.H, lcd.LCD_LANDSCAPE, 8, 8, true)
     lcd.setFGcolor(INK)
@@ -126,7 +136,12 @@ pub main() | p, alive, dirty, blink, t_blink
       else
         scr.draw(blink)
       if LCD_ON
-        show_lcd()
+        if skin_on and scr.main_view() and not scr.demo_on()
+          show_skin(blink)
+        else
+          show_lcd()
+    elseif skin_up and skin.tick()                             ' a needle moved
+      show_skin(blink)
     if releasing and ((getms() - t_press) >= PRESS_MS)
       release()
     if LCD_ON
@@ -186,6 +201,9 @@ pri set_colours() | c, fg, bg
   bg := long[@dimmed][scr.demo_on() ? demo.level() : (powered ? scr.backlight() : 4)]
   if scr.negative() ^ (scr.demo_on() and demo.night())
     fg, bg := bg, fg
+  if skin_on and not scr.demo_on()                             ' menus and lists to match the twin meters
+    fg := long[@dimmed_ink][powered ? scr.backlight() : 4]
+    bg := skin.C_PANEL
   c := fg << 16 | bg
   if LCD_ON and (c <> colours)
     colours := c
@@ -202,10 +220,170 @@ pri repaint() | i
     shown[i] := !long[scr.buffer()][i]
 
 
+pri show_skin(blink) | x, y, w, h, p
+
+  '' Draw the main screen with twin meters: only the tiles that changed.
+
+  ifnot skin_up
+    skin_up := true
+    skin.invalidate()
+  skin.view(scr.tags(), scr.soft_keys(), scr.side_keys(), scr.unlocking(), scr.backlight())
+  skin.tick()
+  repeat
+    lcd.waitReady()                                            ' it may still be reading the last tile
+    ifnot skin.next_tile(blink)
+      quit
+    x, y, w, h, p := skin.tile()
+    lcd.blit16(x, y, w, h, p, skin.stride())
+
+
+pri key_at(x, y) : k
+
+  '' Head keycode under a touch.  With twin meters the frequencies stand higher.
+
+  if skin_up and (x >= skin.DIAL_X0) and (x < skin.DIAL_X1) and (y < skin.DIAL_Y1)
+    if (y < 26) or (y >= skin.DIAL_Y0)
+      return 0
+    y := scr.FREQ_TOP
+  return scr.touch_key(x, y)
+
+
+pri on_meters(x, y) : yes
+
+  '' Is this where a long touch changes between the Kenwood look and twin meters?
+
+  if scr.main_view() and (x >= skin.DIAL_X0) and (x < skin.DIAL_X1) and (y < skin.DIAL_Y1)
+    return y >= (skin_up ? skin.DIAL_Y0 : scr.FREQ_BOT)
+
+
+pri skin_test(blink, show) : h | a, b, c, d, e, yes
+
+  '' Draw the hidden screen with twin meters; returns a checksum, 0 = not a screen for skins.
+
+  tst.draw(blink)
+  a, b, c, d, e, yes := tst.skin_view()
+  ifnot yes
+    return 0
+  lcd.waitReady()
+  skin.view(a, b, c, d, e)
+  skin.settle()
+  skin.invalidate()
+  h := $811C9DC5
+  repeat while skin.next_tile(blink)
+    h := (h ^ skin.checksum()) * 16_777_619
+    if show
+      send_tile()
+  if skin_up                                                   ' the display is untouched, but the needles moved
+    skin.invalidate()
+    shown_test := true
+
+
+pri speed_test() | a, b, c, d, e, yes, n, i, t, t0, worst
+
+  '' Times on the real display: everything, then both needles swinging over the whole scale.
+
+  tst.restart()
+  tst.feed(string("N0144.390   "), 12)
+  tst.feed(string("O0444.975   "), 12)
+  tst.draw(false)
+  a, b, c, d, e, yes := tst.skin_view()
+  skin.view(a, b, c, d, e)
+  skin.settle()
+  skin.invalidate()
+  t0 := getms()
+  send_tiles()
+  term.fstr1(string("TSPEED everything %d ms\r\n"), getms() - t0)
+  n := worst := 0
+  t0 := getms()
+  repeat i from 0 to 3
+    tst.feed((i & 1) ? string("L00") : string("L70"), 3)
+    tst.feed((i & 1) ? string("M00") : string("M70"), 3)
+    t := getms()
+    repeat while (getms() - t) < 700
+      if skin.tick()
+        a := getms()
+        send_tiles()
+        worst #>= getms() - a
+        n++
+  term.fstr3(string("TSPEED %d needle pictures in %d ms, longest %d ms\r\n"), n, getms() - t0, worst)
+  tst.feed(string("L50"), 3)                                   ' a still picture to look at
+  tst.feed(string("M30"), 3)
+  skin.settle()
+  skin.invalidate()
+  send_tiles()
+  waitms(3000)
+  skin_up := true                                              ' makes the next drawing start over
+  skin.invalidate()
+  shown_test := true
+
+
+pri send_tiles() | x, y, w, h, p
+
+  '' Send the tiles that changed and wait until the display has them.
+
+  repeat
+    lcd.waitReady()                                            ' it may still be reading the last tile
+    ifnot skin.next_tile(false)
+      quit
+    x, y, w, h, p := skin.tile()
+    lcd.blit16(x, y, w, h, p, skin.stride())
+
+
+pri send_tile() | x, y, w, h, p
+
+  '' One "SK x y <runs>" line per row; a run is 2 hex digits count and 4 digits RGB565.
+
+  x, y, w, h, p := skin.tile()
+  repeat h
+    term.fstr2(string("SK %d %d "), x, y++)
+    runs[encode(p, w, @runs)] := 0
+    term.str(@runs)
+    term.fstr0(string("\r\n"))
+    waitus(1500)                                               ' as in dump()
+    p += skin.stride()
+
+
+pri encode(p, w, q) : len | v, t, n, k
+
+  '' Write w RGB565 words as runs, in hex; returns the number of characters.
+
+  org
+.run            rdword  v, p
+                mov     n, #0
+.same           add     p, #2
+                add     n, #1
+                sub     w, #1                   wz
+        if_z    jmp     #.out
+                cmp     n, #255                 wz
+        if_z    jmp     #.out
+                rdword  t, p
+                cmp     t, v                    wz
+        if_z    jmp     #.same
+.out            shl     n, #16
+                or      v, n
+                shl     v, #8                           ' count, colour: six digits
+                mov     k, #6
+.digit          mov     t, v
+                shr     t, #28
+                shl     v, #4
+                cmp     t, #10                  wcz
+        if_b    add     t, #"0"
+        if_ae   add     t, #"A" - 10
+                wrbyte  t, q
+                add     q, #1
+                add     len, #1
+                djnz    k, #.digit
+                tjnz    w, #.run
+  end
+
+
 pri show_lcd() | y, i, lo, hi, p, q
 
   '' Send only what changed: per band of rows, the span of longs that differ.
 
+  if skin_up                                                   ' twin meters were on the display
+    skin_up := false
+    repaint()
   repeat y from 0 to scr.H - BAND_H step BAND_H
     p := scr.buffer() + y * scr.ROW_BYTES
     q := @shown + y * scr.ROW_BYTES
@@ -231,6 +409,11 @@ pri check_touch() | now, x, y
   if (t_state == 2) and t_key and ((now - t_down) >= HOLD_MS) and ((t_last - t_down) >= HOLD_MS)
     touch_send(t_key | $10)
     t_state := 3
+  if (t_state == 2) and (t_key == 0) and ((now - t_down) >= HOLD_MS) and ((t_last - t_down) >= HOLD_MS) and on_meters(t_x, t_y)
+    skin_on := not skin_on
+    shown_test := true
+    t_state := 3
+    term.fstr1(string("TOUCH: twin meters %s\r\n"), skin_on ? string("on") : string("off"))
   if lcd.Touched()
     t_last := now
     case t_state
@@ -238,7 +421,7 @@ pri check_touch() | now, x, y
           t_down := now
       1 : if (now - t_down) >= SETTLE_MS
             x, y := lcd.Get_TS_XY()
-            t_key := scr.touch_key(x, y)
+            t_key := key_at(x, y)
             t_x := x
             t_y := y
             t_state := 2
@@ -369,6 +552,22 @@ pri run_cmd() | ok, a, b, p_keys
     a, p_keys := tst.touch_map()
     term.fstr5(string("TEST %s %.8x %.8x %.8x %s\r\n"), @cmd + 6, ok, b, a, p_keys)
     return
+  elseif (cmdlen >= 7) and prefix(string("TSKIN "))
+    b := skin_test(true, false)
+    a := skin_test(false, false)
+    term.fstr3(string("TSKIN %s %.8x %.8x\r\n"), @cmd + 6, a, b)
+    return
+  elseif strcomp(@cmd, string("TSPEED"))
+    speed_test()
+    return
+  elseif (cmdlen == 8) and prefix(string("TSDUMP "))
+    skin_test(cmd[7] == "1", true)
+    term.fstr0(string("SK END\r\n"))
+    return
+  elseif (cmdlen == 6) and prefix(string("SKIN ")) and ((cmd[5] == "0") or (cmd[5] == "1"))
+    skin_on := cmd[5] == "1"
+    shown_test := true
+    ok := true
   elseif (cmdlen == 7) and prefix(string("TDUMP "))
     tst.draw(cmd[6] == "1")
     dump(tst.buffer())
@@ -383,9 +582,10 @@ pri run_cmd() | ok, a, b, p_keys
     scr.feed(@cmd + 5, cmdlen - 5)
     shown_test := true
   elseif (cmdlen == 12) and prefix(string("HOLD ")) and ((a := dec3(5)) >= 0) and ((b := dec3(9)) >= 0)
-    a := scr.touch_key(a, b)
+    ok := on_meters(a, b)
+    a := key_at(a, b)
     term.fstr1(string("HOLD key %d\r\n"), a)
-    if a and (t_state == 0)                                   ' check_touch() does the rest
+    if (a or ok) and (t_state == 0)                           ' check_touch() does the rest
       t_key := a
       t_x := dec3(5)
       t_y := b
@@ -393,10 +593,10 @@ pri run_cmd() | ok, a, b, p_keys
       t_last := t_down + HOLD_MS
       t_state := 2
       ok := true
-      if a <> scr.KEY_PWR
+      if a and (a <> scr.KEY_PWR)
         ok := mitm.key_down(a)
   elseif (cmdlen == 11) and prefix(string("TAP ")) and ((a := dec3(4)) >= 0) and ((b := dec3(8)) >= 0)
-    a := scr.touch_key(a, b)
+    a := key_at(a, b)
     term.fstr1(string("TAP key %d\r\n"), a)
     ok := press(a)
   elseif (cmdlen == 7) and prefix(string("BG ")) and ((a := hex2(3)) >= 0) and ((b := hex2(5)) >= 0)
@@ -511,6 +711,7 @@ pri show_frame(^mitm.rxframe pf) | i, c, gap, BYTE tmp[16]
 dat { display colours by backlight level, off .. full }
 
 dimmed    long  $3A08, $5961, $79E0, $B2A0, PAPER
+dimmed_ink long $28E1, $4982, $7283, $ABE5, skin.C_AMBER       ' lettering beside the twin meters
 
 
 dat { touch calibration: LCD_Test_Top prints it (offx, offy, divx, divy) }

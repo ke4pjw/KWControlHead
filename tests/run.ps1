@@ -92,6 +92,34 @@ function Get-Picture([int]$phase) {
   $bmp
 }
 
+# The same with the twin-meter skin: "x y runs" lines, a run = 2 hex digits count, 4 digits RGB565
+function Get-SkinPicture([int]$phase) {
+  for ($try = 0; $try -lt 3; $try++) {                         # the PC loses a row now and then
+    $null = $rx.Clear(); $p.Write("TSDUMP $phase`r"); $sw = [Diagnostics.Stopwatch]::StartNew()
+    while ($rx.ToString() -notmatch 'SK END\r\n' -and $sw.ElapsedMilliseconds -lt 20000) { Pump }
+    if ([regex]::Matches($rx.ToString(), 'SK \d+ \d+ (?:[0-9A-F]{6})+\r').Count -eq 1034) { break }      # rows of all tiles
+  }
+  $bmp = New-Object Drawing.Bitmap 480, 320, ([Drawing.Imaging.PixelFormat]::Format16bppRgb565)
+  foreach ($m in [regex]::Matches($rx.ToString(), 'SK (\d+) (\d+) ((?:[0-9A-Fa-f]{6})+)\r')) {
+    $r = New-Object Collections.Generic.List[int16]; $s = $m.Groups[3].Value
+    for ($i = 0; $i -lt $s.Length; $i += 6) {
+      $v = [Convert]::ToInt16($s.Substring($i + 2, 4), 16)
+      for ($n = [Convert]::ToInt32($s.Substring($i, 2), 16); $n -gt 0; $n--) { $r.Add($v) }
+    }
+    $d = $bmp.LockBits((New-Object Drawing.Rectangle ([int]$m.Groups[1].Value), ([int]$m.Groups[2].Value), $r.Count, 1), 'WriteOnly', 'Format16bppRgb565')
+    [Runtime.InteropServices.Marshal]::Copy($r.ToArray(), 0, $d.Scan0, $r.Count); $bmp.UnlockBits($d)
+  }
+  $bmp
+}
+
+function Run-Skin([string]$name) {
+  $null = $rx.Clear(); $p.Write("TSKIN $name`r"); $sw = [Diagnostics.Stopwatch]::StartNew()
+  while ($sw.ElapsedMilliseconds -lt 5000) {
+    if ($rx.ToString() -match "TSKIN $([regex]::Escape($name)) (\w{8}) (\w{8})\r\n") { return "$($Matches[1]) $($Matches[2])" }
+    Pump
+  }
+}
+
 # Contact sheet: small pictures with their names, at most 60 to a sheet
 function Save-Sheets([string]$file, $pics) {
   Get-ChildItem $gold -Filter "$file-*.png" | ForEach-Object { [IO.File]::Delete($_.FullName) }
@@ -139,6 +167,24 @@ try {
       [IO.File]::WriteAllLines($gf, [string[]]$new)
       if ($Match -eq '.') { Save-Sheets $file $pics }
     }
+  }
+  if (-not $RadioOnly) {                                       # twin-meter skin
+    $good = @{}; $gf = "$gold\skin.txt"; $new = New-Object Collections.ArrayList; $pics = New-Object Collections.ArrayList
+    if (Test-Path $gf) { foreach ($l in [IO.File]::ReadAllLines($gf)) { $n, $v = $l -split ' ', 2; $good[$n] = $v } }
+    $cases = @{}; foreach ($c in (Read-Cases 'screens')) { $cases[$c.name] = $c }
+    foreach ($n in ([IO.File]::ReadAllLines("$PSScriptRoot\skin.txt") | Where-Object { $_ -match '^\w' })) {
+      if (-not $cases.ContainsKey($n)) { throw "skin.txt: $n is not in screens.txt" }
+      if ("skin_$n" -notmatch $Match) { if ($good[$n]) { $null = $new.Add("$n $($good[$n])") }; continue }
+      $total++; $null = Run-Case $cases[$n]; $got = Run-Skin $n
+      if (-not $got) { "FAIL skin_${n}: no answer"; $fail++; continue }
+      $null = $new.Add("$n $got")
+      if ($Update) { if (($Match -eq '.' -or $got -ne $good[$n]) -and $got -notmatch '^0{8}') { $pic = Get-SkinPicture 0; $pic.Save("$outDir\skin_$n.png"); $null = $pics.Add(@{ name = $n; pic = $pic }) } }
+      elseif ($got -ne $good[$n]) {
+        $fail++; "FAIL skin_${n}: $(if ($good[$n]) { 'picture' } else { 'no known good result' })"
+        if ($fail -le 12) { (Get-SkinPicture 0).Save("$outDir\skin_$n.png") }
+      }
+    }
+    if ($Update) { [IO.File]::WriteAllLines($gf, [string[]]$new); if ($Match -eq '.') { Save-Sheets 'skin' $pics } }
   }
   if (($Radio -or $RadioOnly) -and -not $Update) {
     $script:radioLog = New-Object IO.StreamWriter "$outDir\radio_$(Get-Date -Format 'yyyyMMdd_HHmmss').log"; $script:radioLog.AutoFlush = $true

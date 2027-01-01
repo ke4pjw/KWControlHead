@@ -45,6 +45,13 @@ pub buffer() : p
   return scr.buffer()
 
 
+pub skin_view() : p_tags, p_softkeys, p_sidekeys, unlocking, light, yes
+
+  '' What a skin needs to show the screen last drawn; yes = it is one for skins.
+
+  return scr.tags(), scr.soft_keys(), scr.side_keys(), scr.unlocking(), scr.backlight(), scr.main_view()
+
+
 pub draw(blink) : h
 
   '' Draw one blink phase; returns the checksum of the picture.

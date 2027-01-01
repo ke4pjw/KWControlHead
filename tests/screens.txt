@@ -277,6 +277,10 @@
 +home
   49
 
+[lock_key_pressed]
++lock
+  g
+
 [lock_func]
 +home
   4E

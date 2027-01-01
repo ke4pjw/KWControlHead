@@ -1,0 +1,34 @@
+# Twin-meter skin: these tests of screens.txt are also drawn with it (see golden\skin.txt).
+# TNC notices, popups and menus keep the Kenwood layout; the ones named here must give 00000000.
+home
+tnc_off
+packet_mode_9600
+gps_unit
+messages_waiting
+ptt_b
+ctrl_b
+single_a
+single_b
+power_tone_shift
+dcs_asc
+busy_meter
+on_air
+mute
+abc
+band_118_am
+band_1200
+scan
+memory
+memory_named_locked_out
+channel_display
+pm_recalled
+func
+func_long
+step
+tone_select
+odd_split_store
+lock
+lock_key_pressed
+opening_tnc
+heard
+station_popup
