@@ -277,6 +277,49 @@ pri key(n) : yes | x, y, w, h, p, q, len
   return true
 
 
+pub board_sum(x, y, w, h, p) : h2
+
+  '' Checksum of a key of the on-screen keyboard with the label p; never 0.
+
+  dry := true
+  sum := $811C9DC5 ^ level
+  board(x, y, w, h, p)
+  return sum ? sum : 1
+
+
+pub board_tile(x, y, w, h, p)
+
+  '' Draw it, ready for tile().
+
+  dry := false
+  board(x, y, w, h, p)
+  px := py := 0
+  pw := tw
+  ph := th
+  if level < 4
+    dim(@buf, tw * th, lookupz(level : 40, 70, 115, 175))
+
+
+pri board(x, y, w, h, p) | r, q, d, m, n
+
+  '' The picture of a bottom key (76 x 44), made smaller or wider in its middle.
+
+  panel(x, y, w, h)
+  if dry
+    mix(x << 16 | y)
+    mix(w << 16 | h)
+  else
+    m := (w / 2) <# 38
+    repeat r from 0 to h - 1
+      q := @parts + P_SOFT + ((r < h / 2) ? r : 44 - h + r) * 76 * 2
+      d := @buf + r * w * 2
+      wordmove(d, q, m)
+      wordfill(d + m * 2, word[q][37], w - 2 * m)
+      wordmove(d + (w - m) * 2, q + (76 - m) * 2, m)
+  n := strsize(p)
+  text((w - n * 11) / 2, (h - 20) / 2, p, n, F_MEDIUM, C_LIGHT, C_KEY)
+
+
 pub faded(c, light) : dimmed
 
   '' A colour as the dimmer leaves it, like everything drawn here.

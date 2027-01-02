@@ -1,0 +1,174 @@
+'' =================================================================================================
+''
+''   File....... tmd700_typist.spin2
+''   Purpose.... Types on the deck's message entry page.  The deck takes no characters, only what a
+''              hand does on the head: turn the knob to the character, go to the next place.  One step
+''              at a time, and the next one only when the deck has shown the result.
+''   Author.... Terry (KE4PJW) / ke4pjw  --  built with Claude Code
+''   Target.... P2
+''
+'' =================================================================================================
+
+
+con
+
+  #0, A_NONE, A_KEY, A_TUNE, A_FAILED                          ' what tick() wants done
+
+  QUEUE     = 32
+  STEP_MAX  = 18                                               ' clicks before looking where that led
+  CLICK_MS  = 40                                               ' ... one at a time: the deck loses some at 14 ms
+  SETTLE_MS = 30                                               ' answer complete when nothing more came for this long
+  WAIT_MS   = 400                                              ' no answer: there was nothing to change
+  TRIES     = 40
+  EMPTY     = $14                                              ' place without a character
+  CALL_COLS = 12                                               ' cursor columns below this are in the callsign
+
+
+obj
+
+  kb : "tmd700_keyboard"                                       ' key codes
+
+
+var
+
+  long  fifo[QUEUE]
+  long  n                                                      ' waiting in it
+  long  now_k                                                  ' being done, 0 = none
+  long  phase, tries_n, from_col
+  long  turns, t_click                                         ' clicks still to send, last one sent
+  long  waiting, heard, seen, t_act, t_seen
+
+
+pub clear()
+
+  n := 0
+  now_k := 0
+  turns := 0
+  waiting := false
+
+
+pub busy() : yes
+
+  return n or now_k or waiting
+
+
+pub want(k) : ok
+
+  '' Queue a key of tmd700_keyboard: a character, DEL, an arrow or NEXT.
+
+  if ok := n < QUEUE
+    fifo[n++] := k
+
+
+pub tick(p_v, count) : act, arg | ms, col, c, set, p_ring, len, i, j
+
+  '' Call all the time.  p_v = the deck's tag v, 0 = not on that page; count goes up with every v frame.
+  '' Returns the next step: A_KEY with a head keycode, or A_TUNE with clicks.
+
+  ifnot p_v
+    clear()
+    return
+  ms := getms()
+  if count <> seen
+    seen := count
+    heard := true
+    t_seen := ms
+  if turns
+    if (ms - t_click) < CLICK_MS
+      return
+    t_click := t_act := ms
+    heard := false
+    act, arg := A_TUNE, (turns > 0) ? 1 : -1
+    turns -= arg
+    return
+  if waiting
+    ifnot (heard and ((ms - t_seen) >= SETTLE_MS)) or ((ms - t_act) >= WAIT_MS)
+      return
+    waiting := false
+  ifnot now_k
+    ifnot n
+      return
+    now_k := fifo[0]
+    longmove(@fifo, @fifo[1], --n)
+    phase := 0
+    tries_n := 0
+
+  col := (byte[p_v][1] - "0") * 10 + byte[p_v][2] - "0"
+  c := byte[p_v][col + ((col < CALL_COLS) ? 4 : 3)]            ' at the cursor
+
+  case now_k
+    kb.K_LEFT  : return step(A_KEY, $89, true)
+    kb.K_RIGHT : return step(A_KEY, $8A, true)
+    kb.K_NEXT  : if col < CALL_COLS                            ' OK, which in the text would send the message
+                   return step(A_KEY, $8C, true)
+                 now_k := 0
+                 return
+    kb.K_DEL   : if phase == 0                                 ' back one place, then delete there
+                   phase := 1
+                   from_col := col
+                   return step(A_KEY, $89, false)
+                 if col <> from_col
+                   return step(A_KEY, $88, true)
+                 now_k := 0                                    ' was at the first place
+                 return
+
+  i := now_k & $FF
+  if (c == i)
+    return step(A_KEY, $8A, true)
+  if ++tries_n > TRIES
+    clear()
+    return A_FAILED, i
+
+  set := byte[p_v][3]
+  if col < CALL_COLS
+    p_ring := @r_call
+  else
+    case i
+      "0".."9" : j := (set == "2") ? $83 : 0                   ' CHAR
+      "A".."Z" : j := (set == "2") ? $83 : ((set == "0") ? $84 : 0)        ' A/a
+      "a".."z" : j := (set == "2") ? $83 : ((set == "1") ? $84 : 0)
+      other    : j := (set == "2") ? 0 : $83
+    if j
+      return step(A_KEY, j, false)
+    p_ring := (set == "0") ? @r_lower : ((set == "1") ? @r_upper : @r_symbols)
+
+  len := strsize(p_ring)
+  j := find(p_ring, i)
+  i := find(p_ring, c)
+  if (i < 0) or (j < 0)                                        ' empty place: any click brings a character
+    return step(A_TUNE, 1, false)
+  i := j - i                                                   ' the short way round
+  if i > len / 2
+    i -= len
+  elseif i < -len / 2
+    i += len
+  i := -STEP_MAX #> i <# STEP_MAX
+  t_click := ms
+  turns := i - ((i > 0) ? 1 : -1)
+  return step(A_TUNE, (i > 0) ? 1 : -1, false)
+
+
+pri step(what, how, last) : act, arg
+
+  waiting := true
+  heard := false
+  t_act := getms()
+  if last
+    now_k := 0
+  return what, how
+
+
+pri find(p, c) : i
+
+  repeat i from 0 to strsize(p) - 1
+    if byte[p][i] == c
+      return
+  return -1
+
+
+dat
+
+r_call     byte  "ABCDEFGHIJKLMNOPQRSTUVWXYZ-0123456789", 0    ' order of the characters, turning up
+r_lower    byte  "0123456789abcdefghijklmnopqrstuvwxyz", 0
+r_upper    byte  "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ", 0
+r_symbols  byte  " !", 34, "#$%&'()*+,-./:;<=>?@[\]^_`{|}~", 0

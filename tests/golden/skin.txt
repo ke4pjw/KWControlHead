@@ -68,6 +68,11 @@ message 2439C04C 2439C04C
 message_entry_callsign F495A12F 2BD98F2F
 message_entry_text 41BCF74A E6C6F74A
 message_entry_symbols 51345B90 AE198690
+keyboard_callsign 7A06F770 C967F770
+keyboard_capitals C6E971B3 682B28B3
+keyboard_small 98F9A60A E8B7F10A
+keyboard_symbols 20BD889D D320A19D
+keyboard_done 41BCF74A E6C6F74A
 message_sent 917F5F53 917F5F53
 message_list_sent FF738F91 FF738F91
 gps_position CBD73D41 CBD73D41

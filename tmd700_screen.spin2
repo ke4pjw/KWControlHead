@@ -101,6 +101,7 @@ con { internal }
 
 obj
 
+  kb   : "tmd700_keyboard"                                     ' on-screen keyboard of the message entry page
   heard : "tmd700_heard"                                      ' station icons
 
 
@@ -130,6 +131,7 @@ var
   long  p_soft                                                 ' current bottom labels (6 x 6 chars)
   byte  soft[36]                                               ' bottom labels made up by soft_row()
   long  p_extra                                                ' label of the seventh bottom key, 0 = none
+  long  entry, entries                                         ' message entry page drawn last; frames for it so far
   long  splash, t_splash                                       ' greeting showing, since when
   long  unlock, t_unlock                                       ' locked key pressed, when
   byte  num[8]
@@ -390,6 +392,8 @@ pub feed(p, len) | t, i
     bytemove(tag("b"), p + 1, 4)                             ' so keep focus and cursor
     return
 
+  if t == "v"
+    entries++
   if (t == "v") and (len >= 4) and (byte[p][1] == "1")          ' message entry, short form: only the cursor moved
     if byte[tag("v")][2]
       bytemove(tag("v") + 1, p + 2, 2)
@@ -439,6 +443,7 @@ pub draw(blink) | s
   popped := false
   detailed := false
   topped := false
+  entry := false
   bytefill(@side_lb, LB_NONE, 6)
 
   if byte[tag("0")] <> "1"                                     ' radio off: only the power key
@@ -453,6 +458,8 @@ pub draw(blink) | s
     splash := false
 
   s := byte[tag("2")]
+  if s <> "T"
+    kb.close()
   case s
     "2"   : draw_menu(blink)
     "N"   : draw_status()
@@ -487,7 +494,11 @@ pub draw(blink) | s
     "E"   : draw_status()
             draw_gps()
     "T"   : draw_status()
-            draw_entry(blink)
+            entry := true
+            if kb.is_open()
+              draw_typing(blink)
+            else
+              draw_entry(blink)
     "P"   : draw_status()
             draw_lines(4, @msl, ms_hl)
             seventh(string("POS"))
@@ -1338,6 +1349,63 @@ pri draw_entry(blink) | p, n, i
   letter_keys(byte[p][4] - "0")
 
 
+pri draw_typing(blink) | p, n, i, x, y, w, h, q
+
+  '' The same with the on-screen keyboard: callsign line, the text in two rows of 33, the keys.
+
+  p := tag("v")
+  n := strsize(p)
+  if n < 5
+    return
+  i := dec2(p + 1)
+  kb.field(i < 12)
+  text(8, 31, string("MESSAGE TO:"), 11, 2, 3)
+  text(152, 31, p + 5, 11, 2, 3)
+  text(8, 59, p + 16, 33, 2, 3)
+  if n > 49
+    text(8, 85, p + 49, 33, 2, 3)
+  if (i >= 1) and (i <= 11)
+    cursor(152 + (i - 1) * 12, 31, 10, 24, blink)
+  elseif (i >= 13) and (i <= 78)
+    i -= 13
+    cursor(8 + (i // 33) * 12, 59 + (i / 33) * 26, 10, 24, blink)
+  if bare
+    return
+  repeat i from 0 to kb.KEYS - 1
+    n, x, y, w, h, q := kb.key(i)
+    if n
+      frame(x, y, w, h)
+      n := strsize(q)
+      if n == 1
+        glyph(x + w / 2 - 8, y + 8, byte[q], 3, 3)
+      else
+        text(x + w / 2 - n * 6, y + 12, q, n, 2, 2)
+
+
+pub board_key(n) : code, x, y, w, h, p_name
+
+  '' Key n of the on-screen keyboard, as from tmd700_keyboard, that draw() left out; code 0 = none.
+
+  if bare and entry and kb.is_open()
+    return kb.key(n)
+
+
+pub board(k) : yes
+
+  '' Keyboard key touched: TRUE = done here, draw again.
+
+  return kb.change(k)
+
+
+pub entry_page() : p_v, count
+
+  '' For typing: tag v while the message entry page is showing, else 0, and the number of its frames.
+
+  if (byte[tag("2")] == "T") and (byte[tag("0")] == "1") and (strsize(tag("v")) > 80)
+    p_v := tag("v")
+  return p_v, entries
+
+
 pri draw_soft() | i, p, n, x, wid
 
   '' Bottom keys: six labels of 6 characters, centered in their boxes, and p_extra as a seventh.
@@ -1403,10 +1471,16 @@ pri invert(x, y, s) | a, m
 
 pub touch_key(x, y) : k | row
 
-  '' Head keycode for a touch at x,y on the screen last drawn, 0 = nothing there.
+  '' Head keycode for a touch at x,y on the screen last drawn, 0 = nothing there; from $100 on a code of
+  '' tmd700_keyboard.
 
   if (x < 0) or (x >= W) or (y < 0) or (y >= H)
     return 0
+  if entry
+    if kb.is_open()
+      return kb.at(x, y)
+    if (x >= SIDE_W) and (y >= 28) and (y < SOFT_TOP)
+      return kb.K_OPEN
   if y >= SOFT_TOP
     if p_extra
       k := x * 7 / W

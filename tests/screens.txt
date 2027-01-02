@@ -650,6 +650,37 @@
   2T
   v01721 W4TST-3\00\00 \06Hi!\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\0F
 
+[keyboard_callsign]
++message_entry_callsign
+  touch 200 150
+
+[keyboard_capitals]
++message_entry_text
+  touch 200 150
+
+[keyboard_small]
++keyboard_capitals
+  touch 020 250
+
+[keyboard_symbols]
++keyboard_capitals
+  touch 040 295
+
+[keyboard_symbols_back]
++keyboard_symbols
+  touch 040 295
+
+[keyboard_done]
++keyboard_capitals
+  touch 420 295
+
+[keyboard_page_left]
++keyboard_capitals
+  2O
+  q2
+  touch 001 001
+  2T
+
 [message_sent]
 +home
   2R

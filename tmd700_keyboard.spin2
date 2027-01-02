@@ -1,0 +1,135 @@
+'' =================================================================================================
+''
+''   File....... tmd700_keyboard.spin2
+''   Purpose.... On-screen keyboard for the message entry page: where its keys are and what they
+''              mean.  Draws nothing and sends nothing (see tmd700_screen, tmd700_skin, tmd700_typist).
+''   Author.... Terry (KE4PJW) / ke4pjw  --  built with Claude Code
+''   Target.... P2
+''
+'' =================================================================================================
+
+
+con
+
+  CHARACTER = $100                                             ' key codes: $100 + character, or:
+  #$201, K_SHIFT, K_SYMBOLS, K_DEL, K_LEFT, K_RIGHT, K_DONE, K_NEXT, K_OPEN
+
+  KEYS   = 44
+  TOP    = 113                                                 ' five rows, ten columns
+  ROW_DY = 41
+  ROW_H  = 38
+  COL_DX = 48
+
+  #0, LOWER, UPPER, SYMBOLS
+
+
+var
+
+  long  up                                                     ' keyboard showing
+  long  for_call                                               ' for the callsign: capitals, digits, "-"
+  long  layer
+  byte  name[8]
+
+
+pub open()
+
+  up := true
+  for_call := false
+  layer := UPPER
+
+
+pub close()
+
+  up := false
+
+
+pub is_open() : yes
+
+  return up
+
+
+pub field(callsign)
+
+  '' Which field is being written.
+
+  if callsign <> for_call
+    for_call := callsign
+    layer := UPPER
+
+
+pub change(k) : yes
+
+  '' Keys that only change the keyboard itself: TRUE = k was one.
+
+  case k
+    K_OPEN    : open()
+    K_DONE    : close()
+    K_SHIFT   : layer := (layer == UPPER) ? LOWER : UPPER
+    K_SYMBOLS : layer := (layer == SYMBOLS) ? UPPER : SYMBOLS
+    other     : return false
+  return true
+
+
+pub key(n) : code, x, y, w, h, p_name | row, col, wide
+
+  '' Key n (0..KEYS-1): its code, place and label; code 0 = not there now.
+
+  p_name := @name
+  wide := 1
+  if n < 30
+    row, col := n / 10, n // 10
+    code := CHARACTER | byte[@digits][(row == 0) ? col : layer * 27 + n]
+  elseif n < 39
+    row, col := 3, n - 30
+    case col
+      0     : if (layer <> SYMBOLS) and not for_call
+                code := K_SHIFT
+      8     : code := K_DEL
+              wide := 2
+      other : code := CHARACTER | byte[@digits][layer * 27 + 29 + col]
+  else
+    row := 4
+    col, wide := lookupz(n - 39 : 0, 2, 3, 6, 7), lookupz(n - 39 : 2, 1, 3, 1, 3)
+    code := lookupz(n - 39 : K_SYMBOLS, K_LEFT, CHARACTER | " ", K_RIGHT, K_DONE)
+    if for_call
+      code := lookupz(n - 39 : K_DONE, K_LEFT, 0, K_RIGHT, K_NEXT)
+
+  x := col * COL_DX + 2
+  y := TOP + row * ROW_DY
+  w := wide * COL_DX - 4
+  h := ROW_H
+  case code
+    K_SHIFT         : copy((layer == UPPER) ? string("abc") : string("ABC"))
+    K_SYMBOLS       : copy((layer == SYMBOLS) ? string("ABC") : string("!#?"))
+    K_DEL           : copy(string("DEL"))
+    K_LEFT          : copy(string($1B))
+    K_RIGHT         : copy(string($1A))
+    K_DONE          : copy(string("DONE"))
+    K_NEXT          : copy(string("NEXT"))
+    CHARACTER | " " : copy(string("SPACE"))
+    other           : name[0] := code
+                      name[1] := 0
+
+
+pub at(px, py) : k | n, x, y, w, h, p
+
+  '' Code of the key at px, py: each has the gap around it too.  0 = none.
+
+  repeat n from 0 to KEYS - 1
+    k, x, y, w, h, p := key(n)
+    if k and (px >= x - 2) and (px < x + w + 2) and (py >= y - 1) and (py < y + h + 2)
+      return
+  return 0
+
+
+pri copy(p)
+
+  bytemove(@name, p, strsize(p) + 1)
+
+
+dat
+
+digits  byte  "1234567890"                                     ' then 27 for each layer: rows of 10, 10 and 7
+        byte  "qwertyuiop", "asdfghjkl-", "zxcvbnm"
+        byte  "QWERTYUIOP", "ASDFGHJKL-", "ZXCVBNM"
+        byte  "!", 34, "#$%&'()*", "+,./:;<=>?", "@_[]^\-"

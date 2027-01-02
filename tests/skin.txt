@@ -71,6 +71,11 @@ message
 message_entry_callsign
 message_entry_text
 message_entry_symbols
+keyboard_callsign
+keyboard_capitals
+keyboard_small
+keyboard_symbols
+keyboard_done
 message_sent
 message_list_sent
 gps_position

@@ -13,6 +13,8 @@
 ''   Text goes out on P62 and commands come in on P63 (2 Mbaud, CR-terminated).
 ''     ON | OFF          power             KEY hh      button $81..$9E
 ''     UP | DN           tune one click    KNOB hh hh  control $C0..$C3, level
+''     TUNE hh           turn the knob hh clicks at once (two's complement)
+''     TYPE <text>       write it on the message entry page, at the cursor; never sends the message
 ''     DUMP              send the drawn screen as FB lines (row, 120 hex digits; blank rows
 ''                       skipped), then "FB END <lines>"
 ''     SHOW <frame>      send a deck frame (tag + text) to the real head and to our screen;
@@ -72,6 +74,8 @@ obj
   demo : "tmd700_demo"
   tst  : "tmd700_screentest"                                   ' hidden screen for the regression tests
   skin : "tmd700_skin"                                         ' twin meters
+  kb   : "tmd700_keyboard"                                     ' (its key codes)
+  typist : "tmd700_typist"                                     ' writes on the message entry page
   lcd  : "ili9486_xpt2046"
   term : "jm_fullduplexserial" | RXBUF_SIZE = 512                              ' buffered serial to the PC
 
@@ -100,6 +104,7 @@ var
   long  skin_up                                                ' ... and on the display now
   long  icon_up                                                ' colour icon on the detail page: its 3 characters, -1 = none
   long  key_up[skin.KEYS]                                      ' colour keys, top line on other pages: checksums, 0 = none
+  long  board_up[kb.KEYS]                                      ' ... keys of the on-screen keyboard, likewise
   long  seven_up                                               ' ... seven at the bottom instead of six
   long  sent[scr.H / BAND_H]                                   ' show_lcd() sent these longs: a bit mask per band
   long  sk_rows                                                ' rows printed by send_tile()
@@ -164,6 +169,34 @@ pub main() | p, alive, dirty, blink, t_blink
       check_touch()
     check_demo()
     check_ping()
+    check_typing()
+
+
+pri check_typing() | act, arg, ok
+
+  '' The next step of writing on the message entry page, when its time has come.
+
+  act, arg := typist.tick(scr.entry_page())
+  case act
+    typist.A_KEY    : ok := tap_key(arg)
+    typist.A_TUNE   : release()
+                      ok := mitm.tune(arg)
+    typist.A_FAILED : term.fstr1(string("TYPE: cannot reach %c\r\n"), arg)
+                      return
+    other           : return
+  ifnot ok
+    typist.clear()
+    term.fstr0(string("TYPE: FAILED\r\n"))
+
+
+pri board_key(k) : ok
+
+  '' A key of the on-screen keyboard was touched.
+
+  if scr.board(k)
+    shown_test := true
+    return true
+  return typist.want(k)
 
 
 pri take_ping(^mitm.rxframe pf)
@@ -329,7 +362,7 @@ pri skin_test(blink, show) : h | a, b, c, d, e, yes
     shown_test := true
 
 
-pri page_test(h, light, show) : h2 | a, b, c, d, n
+pri page_test(h, light, show) : h2 | a, b, c, d, n, x, p
 
   '' The same for a page that is not the skin's: its picture, then the keys and the icon in colour.
 
@@ -341,6 +374,13 @@ pri page_test(h, light, show) : h2 | a, b, c, d, n
   repeat n from 0 to skin.KEYS - 1
     if skin.key_sum(n)
       skin.key_tile(n)
+      h := (h ^ skin.checksum()) * 16_777_619
+      if show
+        send_tile()
+  repeat n from 0 to kb.KEYS - 1
+    a, b, c, d, x, p := tst.board_key(n)
+    if a
+      skin.board_tile(b, c, d, x, p)
       h := (h ^ skin.checksum()) * 16_777_619
       if show
         send_tile()
@@ -492,6 +532,10 @@ pri show_page() | sym, k, n, a, b, c, d, stale
       spoil(skin.key_place(n, seven_up))
     key_up[n] := k
   seven_up := c
+  repeat n from 0 to kb.KEYS - 1
+    k := board_state(n)
+    if board_up[n] and (k == 0)
+      spoil(board_place(n))
 
   longfill(@sent, 0, scr.H / BAND_H)
   show_lcd()
@@ -504,6 +548,32 @@ pri show_page() | sym, k, n, a, b, c, d, stale
       lcd.waitReady()
       skin.key_tile(n)
       show_tile()
+  repeat n from 0 to kb.KEYS - 1
+    if (k := board_state(n)) and ((k <> board_up[n]) or covered(board_place(n)))
+      lcd.waitReady()
+      sym, a, b, c, d, stale := scr.board_key(n)
+      skin.board_tile(a, b, c, d, stale)
+      show_tile()
+    board_up[n] := k
+
+
+pri board_state(n) : h | k, x, y, w, p
+
+  '' Checksum of what key n of the keyboard looks like, 0 = not there.
+
+  k, x, y, w, h, p := scr.board_key(n)
+  if k
+    return skin.board_sum(x, y, w, h, p)
+
+
+pri board_place(n) : x, y, w, h
+
+  '' Where it is or was.
+
+  x := (n < 30) ? n // 10 : ((n < 39) ? n - 30 : lookupz(n - 39 : 0, 2, 3, 6, 7))
+  w := (n < 38) ? 1 : ((n == 38) ? 2 : lookupz(n - 39 : 2, 1, 3, 1, 3))
+  y := (n < 30) ? n / 10 : ((n < 39) ? 3 : 4)
+  return x * kb.COL_DX + 2, kb.TOP + y * kb.ROW_DY, w * kb.COL_DX - 4, kb.ROW_H
 
 
 pri show_tile() | x, y, w, h, p
@@ -579,7 +649,11 @@ pri check_touch() | now, x, y
             t_x := x
             t_y := y
             t_state := 2
-            if t_key == 0
+            if t_key >= $100
+              board_key(t_key)
+              t_key := 0
+              t_state := 3
+            elseif t_key == 0
               shown_test |= scr.blank_touch()
             elseif t_key <> scr.KEY_PWR
               touch_send(t_key)
@@ -744,6 +818,13 @@ pri run_cmd() | ok, a, b, p_keys
     ok := mitm.tune(1)
   elseif strcomp(@cmd, string("DN"))
     ok := mitm.tune(-1)
+  elseif (cmdlen >= 6) and prefix(string("TYPE "))
+    unescape()
+    ok := true
+    repeat a from 5 to cmdlen - 1
+      ok &= typist.want(kb.CHARACTER | cmd[a])
+  elseif (cmdlen == 7) and prefix(string("TUNE ")) and ((a := hex2(5)) >= 0)
+    ok := mitm.tune(a signx 7)
   elseif (cmdlen >= 6) and prefix(string("SHOW "))           ' display test: real head and our screen
     unescape()
     ok := mitm.inject_head(cmd[5], @cmd + 6, cmdlen - 6)
@@ -766,7 +847,9 @@ pri run_cmd() | ok, a, b, p_keys
   elseif (cmdlen == 11) and prefix(string("TAP ")) and ((a := dec3(4)) >= 0) and ((b := dec3(8)) >= 0)
     a := key_at(a, b)
     term.fstr1(string("TAP key %d\r\n"), a)
-    if a
+    if a >= $100
+      ok := board_key(a)
+    elseif a
       ok := press(a)
     else
       ok := scr.blank_touch()

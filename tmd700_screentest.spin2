@@ -80,13 +80,21 @@ pub draw(blink) : h
   return checksum(scr.buffer(), scr.FB_BYTES / 4)
 
 
-pub touch(x, y)
+pub board_key(n) : code, x, y, w, h, p_name
+
+  return scr.board_key(n)
+
+
+pub touch(x, y) | k
 
   '' Touch the screen; only what an empty spot does, keys are not sent.
 
   scr.draw(false)                                              ' touch areas are those last drawn
-  if scr.touch_key(x, y) == 0
+  k := scr.touch_key(x, y)
+  if k == 0
     scr.blank_touch()
+  elseif k >= $100
+    scr.board(k)
 
 
 pub touch_map() : h, p_keys | x, y, k, i, n
