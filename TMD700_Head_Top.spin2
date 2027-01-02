@@ -31,6 +31,7 @@
 ''                       finger on the meters for a second
 ''     TSKIN <name>      regression tests: checksums of the twin-meter picture of the hidden screen
 ''     TSDUMP 0|1        ... and its picture: "SK x y " + runs of count, RGB565 in hex; "SK END"
+''     TICONS            ... and a checksum of every station icon, with the time to unpack it
 ''   Each command is answered with "CMD <text> -> ok / FAILED / rejected".
 ''
 '' =================================================================================================
@@ -97,8 +98,11 @@ var
   long  standing_in                                            ' no head: the P2 answers it
   long  skin_on                                                ' twin meters chosen for the main screen
   long  skin_up                                                ' ... and on the display now
-  long  icon_up                                                ' colour icon on the detail page: number << 8 | overlay, -1 = none
-  long  sent                                                   ' show_lcd() had something to send
+  long  icon_up                                                ' colour icon on the detail page: its 3 characters, -1 = none
+  long  key_up[skin.KEYS]                                      ' colour keys, top line on other pages: checksums, 0 = none
+  long  seven_up                                               ' ... seven at the bottom instead of six
+  long  sent[scr.H / BAND_H]                                   ' show_lcd() sent these longs: a bit mask per band
+  long  sk_rows                                                ' rows printed by send_tile()
 
 
 pub main() | p, alive, dirty, blink, t_blink
@@ -141,11 +145,11 @@ pub main() | p, alive, dirty, blink, t_blink
     if dirty and not mitm.frame_avail()                        ' draw once a burst has been taken in
       dirty := false
       set_colours()
+      scr.colour(skin_on and not scr.demo_on())
       if demo.road()
         demo.draw(scr.buffer(), scr.large_font())
         scr.only_pwr()
       else
-        scr.colour_icon(skin_on)
         scr.draw(blink)
       if LCD_ON
         if skin_on and (scr.main_view() or scr.popup_view()) and not scr.demo_on()
@@ -244,7 +248,7 @@ pri set_colours() | c, fg, bg
     fg, bg := bg, fg
   if skin_on and not scr.demo_on()                             ' menus and lists to match the twin meters
     fg := long[@dimmed_ink][powered ? scr.backlight() : 4]
-    bg := skin.C_PANEL
+    bg := skin.faded(skin.C_PANEL, powered ? scr.backlight() : 4)
   c := fg << 16 | bg
   if LCD_ON and (c <> colours)
     colours := c
@@ -300,22 +304,16 @@ pri on_meters(x, y) : yes
 
 pri skin_test(blink, show) : h | a, b, c, d, e, yes
 
-  '' Draw the hidden screen with twin meters; returns a checksum, 0 = not a screen for skins.
+  '' Draw the hidden screen with twin meters; returns a checksum.
 
-  tst.draw(blink)
-  a, b := tst.detail_icon()
-  if a >= 0                                                    ' detail page: only its icon is the skin's
-    lcd.waitReady()
-    skin.icon_tile(ICON_X, ICON_Y, a, b, 4)
-    if show
-      send_tile()
-    if skin_up
-      skin.invalidate()
-      shown_test := true
-    return skin.checksum()
+  tst.colour(true)
+  h := tst.draw(blink)
   a, b, c, d, e, yes := tst.skin_view()
   ifnot yes
-    return 0
+    h := page_test(h, e, show)
+    tst.colour(false)
+    return
+  tst.colour(false)
   lcd.waitReady()
   skin.view(a, b, c, d, e)
   skin.windows(tst.windows())
@@ -329,6 +327,29 @@ pri skin_test(blink, show) : h | a, b, c, d, e, yes
   if skin_up                                                   ' the display is untouched, but the needles moved
     skin.invalidate()
     shown_test := true
+
+
+pri page_test(h, light, show) : h2 | a, b, c, d, n
+
+  '' The same for a page that is not the skin's: its picture, then the keys and the icon in colour.
+
+  if show
+    dump(tst.buffer())
+  a, b, c, d := tst.colour_keys()
+  skin.page_keys(a, b, c, d, light)
+  lcd.waitReady()
+  repeat n from 0 to skin.KEYS - 1
+    if skin.key_sum(n)
+      skin.key_tile(n)
+      h := (h ^ skin.checksum()) * 16_777_619
+      if show
+        send_tile()
+  if a := tst.detail_icon()
+    skin.icon_tile(ICON_X, ICON_Y, a, light)
+    h := (h ^ skin.checksum()) * 16_777_619
+    if show
+      send_tile()
+  return h
 
 
 pri speed_test() | a, b, c, d, e, yes, t0
@@ -404,6 +425,7 @@ pri send_tile() | x, y, w, h, p
   '' One "SK x y <runs>" line per row; a run is 2 hex digits count and 4 digits RGB565.
 
   x, y, w, h, p := skin.tile()
+  sk_rows += h
   repeat h
     term.fstr2(string("SK %d %d "), x, y++)
     runs[encode(p, w, @runs)] := 0
@@ -447,27 +469,65 @@ pri encode(p, w, q) : len | v, t, n, k
   end
 
 
-pri show_page() | i, over, k, y, w, h, x, p
+pri show_page() | sym, k, n, a, b, c, d, stale
 
-  '' The screen as the Kenwood has it; with the twin meters chosen, the detail page's icon in colour.
+  '' The screen as the Kenwood has it; with the twin meters chosen, its top line, keys and the detail
+  '' page's icon in colour.  What lies below those is not in shown[] any more once they are gone.
 
-  i := -1
-  if skin_on and not scr.demo_on()
-    i, over := scr.detail_icon()
-  k := (i < 0) ? -1 : i << 8 | over
-  if k <> icon_up                                              ' another one, or none: the page below it is not in shown[]
-    repeat y from ICON_Y to ICON_Y + skin.CARD_W - 1
-      p := y * scr.ROW_BYTES / 4
-      shown[p] := !long[scr.buffer()][p]
-      shown[p + 1] := !long[scr.buffer()][p + 1]
+  sym := scr.detail_icon()
+  k := sym ? byte[sym][0] << 16 | byte[sym][1] << 8 | byte[sym][2] : -1
+  if k <> icon_up
+    spoil(ICON_X, ICON_Y, skin.CARD_W, skin.CARD_W)
   icon_up := k
-  sent := false
+
+  a, b, c, d := scr.colour_keys()
+  skin.page_keys(a, b, c, d, powered ? scr.backlight() : 4)
+  c := c <> 0
+  stale := 0
+  repeat n from 0 to skin.KEYS - 1
+    k := skin.key_sum(n)
+    if k <> key_up[n]
+      stale |= 1 << n
+    if key_up[n] and ((k == 0) or ((n >= 6) and (n < skin.K_TOP) and (c <> seven_up)))
+      spoil(skin.key_place(n, seven_up))
+    key_up[n] := k
+  seven_up := c
+
+  longfill(@sent, 0, scr.H / BAND_H)
   show_lcd()
-  if sent and (i >= 0)
+  if sym and covered(ICON_X, ICON_Y, skin.CARD_W, skin.CARD_W)
     lcd.waitReady()
-    skin.icon_tile(ICON_X, ICON_Y, i, over, scr.backlight())
-    x, y, w, h, p := skin.tile()
-    lcd.blit16(x, y, w, h, p, skin.stride())
+    skin.icon_tile(ICON_X, ICON_Y, sym, scr.backlight())
+    show_tile()
+  repeat n from 0 to skin.KEYS - 1
+    if key_up[n] and (((stale >> n) & 1) or covered(skin.key_place(n, c)))
+      lcd.waitReady()
+      skin.key_tile(n)
+      show_tile()
+
+
+pri show_tile() | x, y, w, h, p
+
+  x, y, w, h, p := skin.tile()
+  lcd.blit16(x, y, w, h, p, skin.stride())
+
+
+pri spoil(x, y, w, h) | p, i
+
+  '' Have show_lcd() send this part again.
+
+  repeat p from y * scr.ROW_BYTES / 4 to (y + h - 1) * scr.ROW_BYTES / 4 step scr.ROW_BYTES / 4
+    repeat i from p + x / 32 to p + (x + w - 1) / 32
+      shown[i] := !long[scr.buffer()][i]
+
+
+pri covered(x, y, w, h) : yes | i
+
+  '' Did show_lcd() send anything here?
+
+  repeat i from y / BAND_H to (y + h - 1) / BAND_H
+    if (sent[i] >> (x / 32)) & ((2 << ((x + w - 1) / 32 - x / 32)) - 1)
+      return true
 
 
 pri show_lcd() | y, i, lo, hi, p, q
@@ -487,7 +547,7 @@ pri show_lcd() | y, i, lo, hi, p, q
         lo <#= i // (scr.ROW_BYTES / 4)
         hi #>= i // (scr.ROW_BYTES / 4)
     if hi >= 0
-      sent := true
+      sent[y / BAND_H] := (2 << hi) - (1 << lo)
       longmove(q, p, BAND_H * scr.ROW_BYTES / 4)
       lcd.blitFB(@shown, scr.ROW_BYTES, lo * 32, y, (hi - lo + 1) * 32, BAND_H)
 
@@ -657,12 +717,20 @@ pri run_cmd() | ok, a, b, p_keys
     a := skin_test(false, false)
     term.fstr3(string("TSKIN %s %.8x %.8x\r\n"), @cmd + 6, a, b)
     return
+  elseif strcomp(@cmd, string("TICONS"))
+    lcd.waitReady()
+    repeat p_keys from 0 to skin.ICONS - 1
+      a, b := skin.icon_sum(p_keys)
+      term.fstr3(string("TICON %d %.8x %d\r\n"), p_keys, a, b / (clkfreq / 1_000_000))
+    term.fstr0(string("TICONS END\r\n"))
+    return
   elseif strcomp(@cmd, string("TSPEED"))
     speed_test()
     return
   elseif (cmdlen == 8) and prefix(string("TSDUMP "))
+    sk_rows := 0
     skin_test(cmd[7] == "1", true)
-    term.fstr0(string("SK END\r\n"))
+    term.fstr1(string("SK END %d\r\n"), sk_rows)
     return
   elseif (cmdlen == 6) and prefix(string("SKIN ")) and ((cmd[5] == "0") or (cmd[5] == "1"))
     skin_on := cmd[5] == "1"

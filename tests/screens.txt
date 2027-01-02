@@ -493,6 +493,57 @@
   `C                            \20
   `D0
 
+[detail_symbol_drawing]
++detail_1
+  `31Su\20
+
+[detail_symbol_unassigned]
++detail_1
+  `31\5CZ\20
+
+[detail_symbol_none]
++detail_1
+  `31  \20
+
+[notice_icon_number]
++home
+  `1W4TST-9\00\00
+  `31/4\20
+  V12\06dP          W4TST-9\00\00
+
+[notice_icon_red_house]
++home
+  `1W4TST-9\00\00
+  `31/z\20
+  V12\06dP          W4TST-9\00\00
+
+[notice_icon_repeater]
++home
+  `1W4TST-9\00\00
+  `31/r\20
+  V12\06dP          W4TST-9\00\00
+
+[popup_icon_digi]
++home
+  `1W4TST-9\00\00
+  `30E\20
+  T10\06W4TST-9\00\00  Hello from  Lebanon T N\00\00\00\00\00\00\00\00\00
+  4C
+
+[popup_icon_device]
++home
+  `1W4TST-9\00\00
+  `31YY\20
+  T10\06W4TST-9\00\00  Hello from  Lebanon T N\00\00\00\00\00\00\00\00\00
+  4C
+
+[popup_icon_unassigned]
++home
+  `1W4TST-9\00\00
+  `31/D\20
+  T10\06W4TST-9\00\00  Hello from  Lebanon T N\00\00\00\00\00\00\00\00\00
+  4C
+
 [detail_2]
 +detail_1
   `61

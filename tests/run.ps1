@@ -92,14 +92,25 @@ function Get-Picture([int]$phase) {
   $bmp
 }
 
-# The same with the twin-meter skin: "x y runs" lines, a run = 2 hex digits count, 4 digits RGB565
+# The same with the twin-meter skin: "x y runs" lines, a run = 2 hex digits count, 4 digits RGB565.
+# Pages other than the main screen: first their one-colour picture as above, then the keys over it
 function Get-SkinPicture([int]$phase) {
   for ($try = 0; $try -lt 3; $try++) {                         # the PC loses a row now and then
     $null = $rx.Clear(); $p.Write("TSDUMP $phase`r"); $sw = [Diagnostics.Stopwatch]::StartNew()
-    while ($rx.ToString() -notmatch 'SK END\r\n' -and $sw.ElapsedMilliseconds -lt 20000) { Pump }
-    if ([regex]::Matches($rx.ToString(), 'SK \d+ \d+ (?:[0-9A-F]{6})+\r').Count -eq 1034) { break }      # rows of all tiles
+    while ($rx.ToString() -notmatch 'SK END \d+\r\n' -and $sw.ElapsedMilliseconds -lt 20000) { Pump }
+    $s = $rx.ToString(); $want = [regex]::Match($s, 'SK END (\d+)').Groups[1].Value
+    $rows = [regex]::Matches($s, 'FB (\d+) ([0-9A-F]{120})\r'); $fb = [regex]::Match($s, 'FB END (\d+)').Groups[1].Value
+    if ("$([regex]::Matches($s, 'SK \d+ \d+ (?:[0-9A-F]{6})+\r').Count)" -eq $want -and (-not $fb -or "$($rows.Count)" -eq $fb)) { break }
   }
   $bmp = New-Object Drawing.Bitmap 480, 320, ([Drawing.Imaging.PixelFormat]::Format16bppRgb565)
+  $g = [Drawing.Graphics]::FromImage($bmp); $g.Clear([Drawing.Color]::FromArgb(24, 24, 32)); $g.Dispose()      # C_PANEL
+  $ink = [BitConverter]::ToInt16([BitConverter]::GetBytes([uint16]0xFD87), 0); $panel = [int16]0x18C4      # C_AMBER
+  foreach ($m in $rows) {
+    $r = New-Object int16[] 480
+    for ($i = 0; $i -lt 60; $i++) { $v = [Convert]::ToByte($m.Groups[2].Value.Substring($i * 2, 2), 16); for ($k = 0; $k -lt 8; $k++) { $r[$i * 8 + $k] = if ($v -band (128 -shr $k)) { $ink } else { $panel } } }
+    $d = $bmp.LockBits((New-Object Drawing.Rectangle 0, ([int]$m.Groups[1].Value), 480, 1), 'WriteOnly', 'Format16bppRgb565')
+    [Runtime.InteropServices.Marshal]::Copy($r, 0, $d.Scan0, 480); $bmp.UnlockBits($d)
+  }
   foreach ($m in [regex]::Matches($rx.ToString(), 'SK (\d+) (\d+) ((?:[0-9A-Fa-f]{6})+)\r')) {
     $r = New-Object Collections.Generic.List[int16]; $s = $m.Groups[3].Value
     for ($i = 0; $i -lt $s.Length; $i += 6) {
@@ -118,6 +129,34 @@ function Run-Skin([string]$name) {
     if ($rx.ToString() -match "TSKIN $([regex]::Escape($name)) (\w{8}) (\w{8})\r\n") { return "$($Matches[1]) $($Matches[2])" }
     Pump
   }
+}
+
+# Every station icon as the P2 unpacks it against the same done here
+Add-Type -TypeDefinition @'
+public static class Icons {
+  public static uint Sum(byte[] m, int at) {                   // format: see Pack() in tools/skin_twin.ps1
+    var x = new int[1024]; uint h = 0; int q = (at + 32) * 2, last = 16, i = 0;
+    while (i < 1024) {
+      int v = Half(m, q++), n = 1;
+      if (v == last) { int e; do { e = Half(m, q++); n += e; } while (e == 15); }
+      last = v;
+      for (; n > 0; n--, i++) { x[i] = v ^ (i < 32 ? 0 : x[i - 32]); int a = at + 2 * x[i]; h = unchecked(((h << 5 | h >> 27) ^ (uint)(m[a] | m[a + 1] << 8)) + 0x9E3779B9); }
+    }
+    return h; }
+  static int Half(byte[] m, int q) { return (q & 1) == 0 ? m[q >> 1] >> 4 : m[q >> 1] & 15; }
+}
+'@
+function Test-Icons {
+  $dat = [IO.File]::ReadAllBytes("$root\tmd700_skin_twin.dat")
+  $base = [int]([regex]::Match([IO.File]::ReadAllText("$root\tmd700_skin.spin2"), 'P_ICON\s+= ([\d_]+)').Groups[1].Value -replace '_')
+  $n = [BitConverter]::ToUInt16($dat, $base) / 2
+  $null = $rx.Clear(); $p.Write("TICONS`r"); $sw = [Diagnostics.Stopwatch]::StartNew()
+  while ($rx.ToString() -notmatch 'TICONS END\r\n' -and $sw.ElapsedMilliseconds -lt 5000) { Pump }
+  $got = [regex]::Matches($rx.ToString(), 'TICON (\d+) (\w{8}) (\d+)\r'); $bad = @(); $us = 0
+  foreach ($m in $got) { $i = [int]$m.Groups[1].Value; $us = [Math]::Max($us, [int]$m.Groups[3].Value)
+    if ($m.Groups[2].Value -ne '{0:X8}' -f [Icons]::Sum($dat, $base + [BitConverter]::ToUInt16($dat, $base + 2 * $i))) { $bad += $i } }
+  $script:iconTime = "$n icons, longest to unpack: $us us"
+  if ($got.Count -ne $n) { "only $($got.Count) of $n" } elseif ($bad) { "wrong: $bad" }
 }
 
 # Contact sheet: small pictures with their names, at most 60 to a sheet
@@ -171,19 +210,20 @@ try {
   if (-not $RadioOnly) {                                       # twin-meter skin
     $good = @{}; $gf = "$gold\skin.txt"; $new = New-Object Collections.ArrayList; $pics = New-Object Collections.ArrayList
     if (Test-Path $gf) { foreach ($l in [IO.File]::ReadAllLines($gf)) { $n, $v = $l -split ' ', 2; $good[$n] = $v } }
-    $cases = @{}; foreach ($c in (Read-Cases 'screens')) { $cases[$c.name] = $c }
+    $cases = @{}; foreach ($c in (Read-Cases 'screens') + (Read-Cases 'menus')) { $cases[$c.name] = $c }
     foreach ($n in ([IO.File]::ReadAllLines("$PSScriptRoot\skin.txt") | Where-Object { $_ -match '^\w' })) {
-      if (-not $cases.ContainsKey($n)) { throw "skin.txt: $n is not in screens.txt" }
+      if (-not $cases.ContainsKey($n)) { throw "skin.txt: $n is not in screens.txt or menus.txt" }
       if ("skin_$n" -notmatch $Match) { if ($good[$n]) { $null = $new.Add("$n $($good[$n])") }; continue }
       $total++; $null = Run-Case $cases[$n]; $got = Run-Skin $n
       if (-not $got) { "FAIL skin_${n}: no answer"; $fail++; continue }
       $null = $new.Add("$n $got")
-      if ($Update) { if (($Match -eq '.' -or $got -ne $good[$n]) -and $got -notmatch '^0{8}') { $pic = Get-SkinPicture 0; $pic.Save("$outDir\skin_$n.png"); $null = $pics.Add(@{ name = $n; pic = $pic }) } }
+      if ($Update) { if ($Match -eq '.' -or $got -ne $good[$n]) { $pic = Get-SkinPicture 0; $pic.Save("$outDir\skin_$n.png"); $null = $pics.Add(@{ name = $n; pic = $pic }) } }
       elseif ($got -ne $good[$n]) {
         $fail++; "FAIL skin_${n}: $(if ($good[$n]) { 'picture' } else { 'no known good result' })"
-        if ($fail -le 12) { (Get-SkinPicture 0).Save("$outDir\skin_$n.png") }
+        if ($fail -le 30) { (Get-SkinPicture 0).Save("$outDir\skin_$n.png") }
       }
     }
+    if ('skin_icons' -match $Match) { $total++; if ($why = Test-Icons) { $fail++; "FAIL skin_icons: $why" }; $iconTime }
     if ($Update) { [IO.File]::WriteAllLines($gf, [string[]]$new); if ($Match -eq '.') { Save-Sheets 'skin' $pics } }
   }
   if (($Radio -or $RadioOnly) -and -not $Update) {

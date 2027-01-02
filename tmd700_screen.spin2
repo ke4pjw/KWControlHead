@@ -75,7 +75,7 @@ con { internal }
   LONG_Y  = 72                                                 ' long text: first line, line pitch
   LONG_DY = 43
 
-  #0, LB_CALL, LB_VFO, LB_MR, LB_PM, LB_MNU, LB_CIN, LB_MV, LB_MIN, LB_PIN, LB_ABC, LB_TNC, LB_DX, LB_CHAR, LB_AA, LB_USE, LB_UP5, LB_DN5, LB_PWR, LB_NONE
+  #0, LB_CALL, LB_VFO, LB_MR, LB_PM, LB_MNU, LB_CIN, LB_MV, LB_MIN, LB_PIN, LB_ABC, LB_TNC, LB_DX, LB_CHAR, LB_AA, LB_USE, LB_UP5, LB_DN5, LB_PWR, LB_NONE, LB_COMMA
 
   VIS_N   = 181                                                ' visual scan: channels at most
   VIS_X   = 12                                                 ' graph: left edge, base line
@@ -118,7 +118,8 @@ var
   long  plain                                                  ' main screen without a popup drawn last
   long  popped                                                 ' main screen with an APRS popup drawn last
   long  detailed                                               ' detail page drawn last
-  long  no_icon                                                ' ... without its icon
+  long  bare                                                   ' top line, keys and that icon left to the caller
+  long  topped                                                 ' ... and this page has a top line
   long  named                                                  ' detail page: callsign came, icon not yet
   long  p_soft                                                 ' current bottom labels (6 x 6 chars)
   byte  soft[36]                                               ' bottom labels made up by soft_row()
@@ -169,36 +170,48 @@ pub popup_view() : yes
   return popped
 
 
-pub windows() : p_packet, p_notice, icon, overlay
+pub windows() : p_packet, p_notice, p_symbol
 
   '' For a skin that shows received packets in windows: text of the packet (as tag T), or of the
-  '' TNC's short notice (as tag V), 0 = none; icon of the station in it 0..18, -1 = not known,
-  '' and its overlay character.
+  '' TNC's short notice (as tag V), 0 = none; symbol of the station in it as in tag `3, 0 = not known.
 
   if byte[tag("T")] == "1"
     p_packet := tag("T")
   if byte[tag("V")] == "1"
     p_notice := tag("V")
-  icon := -1
   if p_packet
-    icon, overlay := heard.find(p_packet + 3)
+    p_symbol := heard.find(p_packet + 3)
   elseif p_notice and (byte[p_notice][2] == G_RIGHT)           ' "1", a digit, marker, 2 letters, 10 blanks, callsign
-    icon, overlay := heard.find(p_notice + 15)
+    p_symbol := heard.find(p_notice + 15)
 
 
-pub colour_icon(yes)
+pub colour(yes)
 
-  '' TRUE = leave the icon of the detail page to the caller: see detail_icon().
+  '' TRUE = draw() leaves the top line, the keys and the icon of the detail page to the caller, who
+  '' has them in colour: see colour_keys() and detail_icon().
 
-  no_icon := yes
+  bare := yes
 
 
-pub detail_icon() : icon, overlay
+pub colour_keys() : p_softkeys, p_sidekeys, p_seventh, p_top
 
-  '' Icon 0..18 and overlay character of the detail page drawn last; -1 = no such page or icon.
+  '' Keys that draw() left out, as from soft_keys() and side_keys(), the label of a seventh bottom
+  '' key, 0 = none, and the deck's values for the top line, as from tags(), 0 = no top line.
+  '' All 0: nothing was left out.
 
-  icon := detailed ? heard.number(field(3)) : -1
-  overlay := (icon >= 0) ? byte[field(3)][2] : 0
+  if bare
+    p_softkeys := p_soft
+    p_sidekeys := @side_lb
+    p_seventh := p_extra
+    p_top := topped ? @st : 0
+
+
+pub detail_icon() : p_symbol
+
+  '' Symbol that draw() left out on the detail page, as in tag `3; 0 = no such page or no symbol.
+
+  if bare and detailed and heard.known(field(3))
+    p_symbol := field(3)
 
 
 pub tags() : p
@@ -414,6 +427,7 @@ pub draw(blink) | s
   plain := false
   popped := false
   detailed := false
+  topped := false
   bytefill(@side_lb, LB_NONE, 6)
 
   if byte[tag("0")] <> "1"                                     ' radio off: only the power key
@@ -492,6 +506,10 @@ pri draw_splash() | p, n
 pri draw_status() | p
 
   '' Top line: mute, TNC mode, unread message count, packet rate.  Blank with the TNC off.
+
+  if bare
+    topped := true
+    return
 
   p := tag("7")                                                ' programmable memory in use
   if byte[p][0] >= "1" and byte[p][0] <= "5"
@@ -932,8 +950,9 @@ pri editor_keys() | b, keys
   if keys & 2
     side_key(0, 2, LB_AA)
   if keys & 4
-    side_key(0, 2, LB_NONE)
-    glyph(20, SIDE_Y + 2 * SIDE_DY + 8, ",", 3, 4)
+    side_key(0, 2, LB_COMMA)
+    ifnot bare
+      glyph(20, SIDE_Y + 2 * SIDE_DY + 8, ",", 3, 4)
 
 
 pri char_set(p) | y
@@ -1089,7 +1108,7 @@ pri draw_detail() | x
   text(x + 18, 32, field(1), 9, 3, 3)
   text(252, 32, field(2), 5, 3, 3)
   text(356, 32, field(11), 9, 2, 3)
-  ifnot no_icon and (heard.number(field(3)) >= 0)
+  ifnot bare and heard.known(field(3))
     icon(18, 88, field(3), 2)
     if byte[field(3)] and byte[field(3)][1]
       glyph(4, 72, byte[field(3)][2], 2, 2)                    ' overlay letter, upper left
@@ -1241,6 +1260,8 @@ pri draw_soft() | i, p, n, x, wid
   '' Bottom keys: six labels of 6 characters, centered in their boxes, and p_extra as a seventh.
   '' Blank label = no box.
 
+  if bare
+    return
   repeat i from 0 to p_extra ? 6 : 5
     p := (i == 6) ? p_extra : p_soft + i * 6
     n := (i == 6) ? strsize(p) : label_len(p)
@@ -1265,9 +1286,11 @@ pri side_key(right, row, label) | x
     rights |= 1 << row
   else
     lefts |= 1 << row
+  if bare
+    return
   x := right ? W - SIDE_W : 0
   fill(x, SIDE_Y + row * SIDE_DY, SIDE_W, SIDE_H)
-  if label <> LB_NONE
+  if label < LB_NONE
     key_label(x + 2, SIDE_Y + row * SIDE_DY + 13, label, 3)
 
 

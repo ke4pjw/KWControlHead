@@ -17,6 +17,10 @@
 ''       repeat while skin.next_tile(blink) ' (the last tile must have been sent before this)
 ''         x, y, w, h, p := skin.tile()     ' p -> RGB565 words, STRIDE bytes per row
 ''
+''   Menus, lists and the other pages stay as tmd700_screen draws them, except for their top line and
+''   keys: after scr.colour(true) it leaves them out, and page_keys(), key_sum() and key_tile() give
+''   them in the same manner as on the main screen.
+''
 ''   The meters show the deck's level 0..7 (tags L, M) and nothing finer; the needle's movement in
 ''   between is ours.  The S scale is decoration: the deck's levels are not calibrated.
 ''   When transmitting the same tags give the power setting: 2 low, 5 medium, 7 high.
@@ -41,12 +45,15 @@ con { public }
   C_PANEL = $18C4                                              ' RGB565, printed by tools/skin_twin.ps1
   C_AMBER = $FD87
 
+  KEYS    = 14                                                 ' of other pages: 3 left, 3 right, 7 bottom, top line
+  K_TOP   = 13
+
 
 con { internal }
 
   TAG_LO  = "!"                                                ' layout of tmd700_screen's tag store
   SLOT    = 128
-  LB_NONE = 18                                                 ' its last side key label
+  LB_NONE = 18                                                 ' its last side key label but one
   G_RIGHT = $06
   G_PAGE  = $07
   G_ARR_R = $1A
@@ -63,7 +70,10 @@ con { internal }
   P_MEDIUM = 77_488
   P_LARGE  = 92_128
   P_ICON   = 118_240
-  ICON_LEN = 32 * 32 * 2
+  P_MAP    = 151_510
+  CHARS    = 94                                                ' symbols per APRS table: "!".."~"
+  ICONS    = 112
+  I_DIGI   = 14                                                ' star with an empty middle for a character
   LAMP_LEN = 42 * 16 * 2
 
   C_KEY   = $2987
@@ -118,6 +128,9 @@ var
   long  pane[(WIN_R + 1) * (WIN_R + 1) * 2]                    ' window corner: light kept, colour added
   long  card[(CARD_R + 1) * (CARD_R + 1) * 2]                  ' the same for the icon's tile
   long  p_pkt, p_note, icon, overlay                           ' from windows()
+  long  topline                                                ' from page_keys(): TRUE = has one
+  byte  above[32]                                              ' unpack(): colour numbers of the row above
+  long  extra                                                  ' from page_keys()
 
 
 pub start()
@@ -150,29 +163,147 @@ pub view(p_tags, p_softkeys, p_sidekeys, unlocking, light)
   level := light
 
 
-pub windows(p_packet, p_notice, icon_no, overlay_char)
+pub windows(p_packet, p_notice, p_symbol)
 
-  '' Texts as in tags T and V, 0 = no such window; icon of the station in it, -1 = none.
+  '' Texts as in tags T and V, 0 = no such window; symbol of the station in it, 0 = none.
 
   p_pkt := p_packet
   p_note := p_notice
-  icon := icon_no
-  overlay := overlay_char
+  decode(p_symbol)
 
 
-pub icon_tile(x, y, icon_no, overlay_char, light)
+pub icon_tile(x, y, p_symbol, light)
 
   '' A station icon for another screen, at x,y: one tile of CARD_W x CARD_W, ready for tile().
 
   dry := false
-  icon := icon_no
-  overlay := overlay_char
+  decode(p_symbol)
   panel(x, y, CARD_W, CARD_W)
   px := py := 0
   pw := ph := CARD_W
   badge(0, 0)
   if light < 4
     dim(@buf, CARD_W * CARD_W, lookupz(light : 40, 70, 115, 175))
+
+
+pub page_keys(p_softkeys, p_sidekeys, p_seventh, p_top, light)
+
+  '' The keys and the top line of another page, from colour_keys() in tmd700_screen.
+
+  if topline := p_top <> 0
+    p_st := p_top
+  softs := p_softkeys
+  sides := p_sidekeys
+  extra := p_seventh
+  level := light
+
+
+pub key_place(n, seven) : x, y, w, h
+
+  '' Where key n is, in a row of six bottom keys or of seven narrower ones.
+
+  if n == K_TOP
+    return 0, 0, 480, 26
+  if n < 6
+    return (n < 3) ? 1 : 423, 28 + (n // 3) * 64, 56, 56
+  n -= 6
+  if seven
+    return n * 480 / 7 + 2, 275, 64, 44
+  return n * 80 + 2, 275, 76, 44
+
+
+pub key_sum(n) : h
+
+  '' Checksum of what key n looks like, 0 = there is no such key.
+
+  dry := true
+  sum := $811C9DC5 ^ level
+  if key(n)
+    h := sum ? sum : 1
+
+
+pub key_tile(n)
+
+  '' Draw key n, ready for tile().  Only when key_sum() is not 0.
+
+  dry := false
+  key(n)
+  px := py := 0
+  pw := tw
+  ph := th
+  if level < 4
+    dim(@buf, tw * th, lookupz(level : 40, 70, 115, 175))
+
+
+pri key(n) : yes | x, y, w, h, p, q, len
+
+  if n == K_TOP
+    if topline
+      status()
+    return topline
+  ifnot softs
+    return
+  if n < 6
+    len := byte[sides][n]
+    if len == LB_NONE
+      return
+    p := @side_names + len * 6
+    len := strsize(p)
+  elseif n < 12
+    p := softs + (n - 6) * 6
+    len := 6
+    repeat while len and (byte[p][len - 1] == " ")
+      len--
+  elseif p := extra
+    len := strsize(p)
+  ifnot len
+    return
+
+  x, y, w, h := key_place(n, extra)
+  panel(x, y, w, h)
+  if n < 6
+    picture(0, 0, w, h, P_SIDE)
+  elseif w == 76
+    picture(0, 0, w, h, P_SOFT)
+  elseif dry
+    mix(x)
+  else                                                         ' narrow: both ends of the picture
+    q := @parts + P_SOFT
+    repeat y from 0 to h - 1
+      wordmove(@buf + y * w * 2, q, w / 2)
+      wordmove(@buf + y * w * 2 + w, q + (76 - w / 2) * 2, w / 2)
+      q += 76 * 2
+  text((w - len * 11) / 2, (n < 6) ? 18 : 12, p, len, F_MEDIUM, C_LIGHT, C_KEY)
+  return true
+
+
+pub faded(c, light) : dimmed
+
+  '' A colour as the dimmer leaves it, like everything drawn here.
+
+  dimmed := c
+  if light < 4
+    dim(@dimmed, 1, lookupz(light : 40, 70, 115, 175))
+
+
+pri decode(p) | t, s
+
+  '' Icon and overlay character for a symbol as in tag `3: "0", icon code of the radio, overlay;
+  '' or "1", symbol table or overlay, symbol character.  p = 0: none.
+
+  icon := -1
+  overlay := 0
+  ifnot p
+    return
+  t := byte[p][1]
+  s := byte[p][2]
+  if byte[p][0] == "0"
+    icon := lookdownz(t : "0".."9", "A".."I")
+    overlay := s
+  elseif (s >= "!") and (s <= "~")
+    icon := byte[@parts + P_MAP][s - "!" + ((t == "/") ? 0 : CHARS)]
+    if (t <> "/") and (t <> "\")
+      overlay := t
 
 
 pub tile() : x, y, w, h, p
@@ -324,6 +455,9 @@ pri status() | p
     text(438, 4, string("PM"), 2, F_MEDIUM, C_AMBER, C_PANEL)
     char(460, 4, byte[p][0], F_MEDIUM, C_AMBER, C_PANEL)
   if (byte[tag("2")] == "0") or (byte[tag("2")] == "4")        ' TNC off
+    return
+  if byte[tag("2")] == "5"                                     ' Sky Command: no GPS or packet rate
+    text(88, 4, string("TNC SKYTRP"), 10, F_MEDIUM, C_GREY, C_PANEL)
     return
   if byte[tag("6")][1] == "2"
     text(310, 4, string("GPS"), 3, F_MEDIUM, C_GREY, C_PANEL)
@@ -687,10 +821,13 @@ pri badge(x, y) | r, i, p, q
       glaze(q, CARD_R, p, 8)
       glaze(q + CARD_R * 2, CARD_W - 2 * CARD_R, p + CARD_R * 8, 0)
       glaze(q + (CARD_W - CARD_R) * 2, CARD_R, p + (CARD_R - 1) * 8, -8)
-  picture(x + 4, y + 4, 32, 32, P_ICON + icon * ICON_LEN)
-  if overlay > " "                                            ' upper left, as on the Kenwood
-    i := overlay                                               ' (a long: character and the zero behind it)
-    over(x + 3, y + 1, @i, F_SMALL, C_PANEL)
+  drawing(x + 4, y + 4, icon)
+  if icon == I_DIGI
+    i := (overlay > " ") ? overlay : "D"
+    over(x + CARD_W / 2 - 4, y + CARD_W / 2 - 8, @i, F_SMALL, C_PANEL)
+  elseif overlay > " "
+    i := overlay                                               ' (a long: the character and the zero behind it)
+    over(x + 3, y + 1, @i, F_SMALL, C_PANEL)                   ' upper left, as on the Kenwood
 
 
 pri tidy(q, p, n) : len | i, c
@@ -823,6 +960,80 @@ pri picture(x, y, w, h, part) | p, q
     wordmove(q, p, w)
     p += w * 2
     q += tw * 2
+
+
+pri drawing(x, y, n)
+
+  '' Icon n, 32 x 32 dots.
+
+  if dry
+    mix(P_ICON + n)
+    return
+  bytefill(@above, 0, 32)
+  unpack(@parts + P_ICON + word[@parts + P_ICON][n], @buf + (y * tw + x) * 2, @above, (tw - 32) * 2)
+
+
+pri unpack(pal, q, prev, skip) | p, bits, odd, x, y, v, c, n
+
+  '' Packed by Pack() in tools/skin_twin.ps1: 16 colours, then half bytes, each a colour number XORed
+  '' with that of the dot above.  The same one twice = a run, then follows its length - 2, where 15
+  '' means: add the next one too.  prev -> 32 zeros.  See tmd700_icon_format.md.
+
+  org
+                mov     p, pal
+                add     p, #32
+                mov     odd, #0
+                mov     v, #16                          ' none yet
+                mov     n, #0                           ' dots left in a run
+                mov     y, #32
+.row            mov     x, #32
+.dot            tjnz    n, #.again
+                call    #.next
+                cmp     c, v                    wz
+        if_nz   mov     v, c
+        if_nz   jmp     #.put
+                mov     n, #1                           ' (one of the run is drawn already)
+.more           call    #.next
+                add     n, c
+                cmp     c, #15                  wz
+        if_z    jmp     #.more
+.again          sub     n, #1
+.put            rdbyte  c, prev
+                xor     c, v
+                wrbyte  c, prev
+                add     prev, #1
+                shl     c, #1
+                add     c, pal
+                rdword  c, c
+                wrword  c, q
+                add     q, #2
+                djnz    x, #.dot
+                sub     prev, #32
+                add     q, skip
+                djnz    y, #.row
+                jmp     #.done
+.next           testb   odd, #0                wc
+        if_nc   rdbyte  bits, p
+        if_nc   add     p, #1
+                mov     c, bits
+        if_nc   shr     c, #4
+                and     c, #15
+                xor     odd, #1
+                ret
+.done
+  end
+
+
+pub icon_sum(n) : h, t
+
+  '' Checksum of icon n without its tile, and the clock cycles unpacking took (tests).
+
+  dry := false
+  panel(0, 0, 32, 32)
+  t := getct()
+  drawing(0, 0, n)
+  t := getct() - t
+  h := hash(@buf, 32 * 32)
 
 
 pri block(x, y, w, h, colour) | q
@@ -976,6 +1187,7 @@ side_names    byte  "CALL", 0, 0, "VFO", 0, 0, 0, "MR", 0, 0, 0, 0, "PM", 0, 0, 
               byte  "C.IN", 0, 0, "M", G_RIGHT, "V", 0, 0, 0, "M.IN", 0, 0, "P.IN", 0, 0, "A.B.C", 0
               byte  "TNC", 0, 0, 0, "DX", 0, 0, 0, 0, "CHAR", 0, 0, "A/a", 0, 0, 0, "USE", 0, 0, 0
               byte  "UP5", 0, 0, 0, "DN5", 0, 0, 0, "PWR", 0, 0, 0
+              byte  0, 0, 0, 0, 0, 0, ",", 0, 0, 0, 0, 0
 
 dat { pictures and lettering }
 

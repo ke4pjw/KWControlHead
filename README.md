@@ -56,6 +56,7 @@ both the TM-D700 and TS-2000. See the tag reference for the full decode
 | [`tmd700_screen.spin2`](tmd700_screen.spin2) / [`tmd700_demo.spin2`](tmd700_demo.spin2) | Draws the radio's screens from deck frames / the demo mode animation. |
 | [`tmd700_mitm.spin2`](tmd700_mitm.spin2) | The inline tap as an object: passthrough, frame capture, injection. |
 | [`ili9486_xpt2046.spin2`](ili9486_xpt2046.spin2) / [`LCD_Test_Top.spin2`](LCD_Test_Top.spin2) | Display + touch driver (fork of an OBEX driver, MIT) / its bring-up test. |
+| [`tmd700_skin.spin2`](tmd700_skin.spin2) / [`tmd700_icon_format.md`](tmd700_icon_format.md) | Another look with two analog meters, chosen by holding a finger on the meters / how its station icons are packed. |
 | [`display_wiring.html`](display_wiring.html) | How the display is wired to the P2. |
 | [`TMD700_Remote_Top.spin2`](TMD700_Remote_Top.spin2) | Monitor + remote control from the PC, without a display. |
 | [`TMD700_Passthru.spin2`](TMD700_Passthru.spin2) | Minimal passthrough only, for troubleshooting. |
