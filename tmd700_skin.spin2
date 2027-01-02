@@ -546,6 +546,8 @@ pri bottom_keys() | i, p, n, x
       x := i * 80 + 2
       picture(x, 1, 76, 44, P_SOFT)
       text(x + (76 - n * 11) / 2, 13, p, n, F_MEDIUM, C_LIGHT, C_KEY)
+  if byte[tag("4")] == "A"
+    text(144, 13, string("ALL LOCK"), 8, F_MEDIUM, C_AMBER, C_PANEL)
   if (byte[tag("4")] == "9") or (byte[tag("4")] == "E")
     text(216, 13, string("LOCK"), 4, F_MEDIUM, C_AMBER, C_PANEL)
     if unlock

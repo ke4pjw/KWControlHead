@@ -293,6 +293,14 @@
 +home
   49
 
+[all_lock]
++home
+  4A
+
+[all_lock_popup]
++all_lock
+  T10\06W4TST-9\00\00  Hello from Lebanon TN\00\00\00\00\00\00\00\00\00\00\00
+
 [lock_key_pressed]
 +lock
   g

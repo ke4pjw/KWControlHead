@@ -98,6 +98,7 @@ var
   long  colours                                                ' fg << 16 | bg in use
   long  want_demo, demo_tries, t_demo                          ' demo mode wanted; switch attempts left; next one
   long  held                                                   ' button to report as held at the next power-on
+  long  k_down, k_key, t_knob                                  ' our knob's button: down, key it sent and has to let go, since when
   long  shown_test                                             ' redraw after a SHOW command
   long  ping, t_ping, t_answer                                 ' deck's heartbeat still to be answered, since when
   long  standing_in                                            ' no head: the P2 answers it
@@ -180,9 +181,21 @@ pri check_knob() | n, k, ok
   '' Our own tuning knob: turns go to the deck as from the Kenwood head.
 
   n := knob.turned()
-  k := knob.pressed() ? scr.knob_key() : 0
+  k := 0
+  if knob.pressed() <> k_down
+    k_down := not k_down
+    if k_down
+      k := scr.knob_key()
+    elseif k_key
+      k_key := 0
+      mitm.key_up()
   ifnot powered
+    k_key := 0
     return
+  if (k_key == $86) and ((getms() - t_knob) >= HOLD_MS)        ' as with a touch key: see check_touch()
+    k_key := $96
+    ok := mitm.key_down(k_key)
+    term.fstr2(string("KNOB key %x -> %s\r\n"), k_key, ok ? string("ok") : string("FAILED"))
   if typist.busy()                                             ' it is turning the same knob
     return
   if n
@@ -190,7 +203,13 @@ pri check_knob() | n, k, ok
     ok := mitm.tune(n)
     term.fstr2(string("KNOB %d -> %s\r\n"), n, ok ? string("ok") : string("FAILED"))
   if k
-    ok := tap_key(k)
+    if k == $86
+      release()
+      ok := mitm.key_down(k)
+      k_key := k
+      t_knob := getms()
+    else
+      ok := tap_key(k)
     term.fstr2(string("KNOB key %x -> %s\r\n"), k, ok ? string("ok") : string("FAILED"))
 
 
@@ -261,6 +280,10 @@ pri take_frame(^mitm.rxframe pf) : changed
         want_demo := false
       elseifnot powered
         powered := true
+        if knob.pressed()                                      ' [MHz] held: all lock, or clear the memory channel
+          held := $86
+          k_down := true
+          k_key := $A6                                         ' (only to have it let go)
         if held                                                ' the head reports it within 0.1 s of power-on
           term.fstr1(string("HELD key -> %s\r\n"), mitm.held_key(held) ? string("ok") : string("FAILED"))
           held := 0

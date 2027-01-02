@@ -59,7 +59,7 @@ both the TM-D700 and TS-2000. See the tag reference for the full decode
 | [`ili9486_xpt2046.spin2`](ili9486_xpt2046.spin2) / [`LCD_Test_Top.spin2`](LCD_Test_Top.spin2) | Display + touch driver (fork of an OBEX driver, MIT) / its bring-up test. |
 | [`tmd700_skin.spin2`](tmd700_skin.spin2) / [`tmd700_icon_format.md`](tmd700_icon_format.md) | Another look with two analog meters, chosen by holding a finger on the meters / how its station icons are packed. |
 | [`tmd700_keyboard.spin2`](tmd700_keyboard.spin2) / [`tmd700_typist.spin2`](tmd700_typist.spin2) | On-screen keyboard of the message page and the text fields of the menu: its keys / writes by turning the tuning knob for you, as the radio takes no characters. |
-| [`tmd700_encoder.spin2`](tmd700_encoder.spin2) | Tuning knob of our own: rotary encoder with pushbutton on `P16` (DT), `P17` (button), `P18` (CLK), powered from 3.3 V. |
+| [`tmd700_encoder.spin2`](tmd700_encoder.spin2) | Tuning knob of our own: rotary encoder with pushbutton ([MHz], OK in menus) on `P16` (DT), `P17` (button), `P18` (CLK), powered from 3.3 V. |
 | [`display_wiring.html`](display_wiring.html) | How the display is wired to the P2. |
 | [`TMD700_Remote_Top.spin2`](TMD700_Remote_Top.spin2) | Monitor + remote control from the PC, without a display. |
 | [`TMD700_Passthru.spin2`](TMD700_Passthru.spin2) | Minimal passthrough only, for troubleshooting. |

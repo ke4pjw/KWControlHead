@@ -38,7 +38,7 @@ The `4` tag signals the current display context. The head uses this to know how 
 | `4E` | Transceiver locked + [F] pressed (unlock in progress) |
 | `47` | PM store: ESC 1 2 3 4 5 (`48` = recall: OFF 1 2 3 4 5) |
 | `4D` | T / CT / DCS scan running: ESC only, `R` = `CT SCAN `, blinking through `X` |
-| `4A` | Channel Display (menu 1-4-2): channel numbers instead of frequencies. Seen only in the power-on report of a locked-up deck, together with `701`, `e1` and a running visual scan (2026-12-30 and 2026-12-31). The deck then ignores every key, also from the real head, and a power cut does not help; the RESET button does |
+| `4A` | ALL LOCK (all-control lock): only PWR works, the head shows `ALL LOCK` and no keys; no `g` when a key is pressed. Switched with [MHz] held at power-on (`0xA6`) while locked (`49`): the deck sends `49` in its report, then `4A`. Confirmed 2027-01-02. Also seen in the power-on report of a locked-up deck, together with `701`, `e1` and a running visual scan (2026-12-30 and 2026-12-31) |
 
 ## Visual Scan (display state `24`, 2026-12-30)
 

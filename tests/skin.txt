@@ -33,6 +33,8 @@ tone_select
 odd_split_store
 lock
 lock_key_pressed
+all_lock
+all_lock_popup
 opening_tnc
 heard
 station_popup

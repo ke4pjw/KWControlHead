@@ -662,11 +662,15 @@ pri main_keys(m)
                return
     "9", "E" : p_soft := @k_lock                               ' locked: F stays usable for unlocking
                text(216, SOFT_Y + 14, string("LOCK"), 4, 2, 2)
+               side_key(1, 0, LB_PWR)
                if unlock
                  if (getms() - t_unlock) < UNLOCK_MS
                    text(276, SOFT_Y + 14, string("OFF :[F]", G_ARR_R, "[MHz]"), 14, 2, 2)
                  else
                    unlock := false
+               return
+    "A"      : text(144, SOFT_Y + 14, string("ALL LOCK"), 8, 2, 2)              ' only PWR works
+               side_key(1, 0, LB_PWR)
                return
     other    : soft_row(0)
                side_key(0, 0, LB_CALL)
@@ -1521,13 +1525,15 @@ pub knob_key() : k | p, at, set, col
 
   '' Head keycode for a press of the tuning knob on the screen last drawn, 0 = none: OK where that
   '' chooses something.  In a text the next place, as OK would store or send it; nothing where OK
-  '' answers ARE YOU SURE?
+  '' answers ARE YOU SURE?  On the main screen [MHz], which is this button on the Kenwood head too.
 
   p, at, set, col := text_field()
   if p or (p_soft == @k_text) or (p_soft == @k_digits)
     return $8A
   if lookdown(p_soft : @k_select, @k_tone, @k_message, @k_dx, @k_msglist, @k_menu, @k_list)
     return $8C
+  if lookdown(p_soft : @soft, @k_lock)
+    return $86
 
 
 pri draw_soft() | i, p, n, x, wid
