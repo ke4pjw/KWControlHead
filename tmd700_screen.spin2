@@ -1517,6 +1517,19 @@ pri text_field() : p, at, set, col | b
   return p, at, set, col
 
 
+pub knob_key() : k | p, at, set, col
+
+  '' Head keycode for a press of the tuning knob on the screen last drawn, 0 = none: OK where that
+  '' chooses something.  In a text the next place, as OK would store or send it; nothing where OK
+  '' answers ARE YOU SURE?
+
+  p, at, set, col := text_field()
+  if p or (p_soft == @k_text) or (p_soft == @k_digits)
+    return $8A
+  if lookdown(p_soft : @k_select, @k_tone, @k_message, @k_dx, @k_msglist, @k_menu, @k_list)
+    return $8C
+
+
 pri draw_soft() | i, p, n, x, wid
 
   '' Bottom keys: six labels of 6 characters, centered in their boxes, and p_extra as a seventh.

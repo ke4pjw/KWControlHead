@@ -1,0 +1,81 @@
+'' =================================================================================================
+''
+''   File....... tmd700_encoder.spin2
+''   Purpose.... Tuning knob of our own: a rotary encoder with a pushbutton.  Only reads the pins; what
+''              a turn or a press does is up to the caller.
+''   Author.... Terry (KE4PJW) / ke4pjw  --  built with Claude Code
+''   Target.... P2
+''
+''   Encoder board: + to 3.3 V (not 5 V: its pull-up resistors go there), GND to GND, and the pins below.
+''
+'' =================================================================================================
+
+
+con
+
+  PIN_DT  = 16
+  PIN_SW  = 17                                                 ' to GND when pressed
+  PIN_CLK = 18
+
+  COUNTS     = 4                                               ' quadrature counts from one click stop to the next
+  DIRECTION  = 1                                               ' -1 if it turns the wrong way
+  SPACING_MS = 40                                              ' radio loses turns that come faster
+  STEP_MAX   = 4                                               ' clicks in one report, as from the Kenwood head
+  BEHIND_MAX = 12                                              ' clicks saved up at most: stop soon after the hand does
+  PRESS_MS   = 15                                              ' contact bounce
+
+
+var
+
+  long  last                                                   ' counter at the last click reported
+  long  t_turn
+  long  down, was, t_change
+
+
+pub start()
+
+  '' The counter is the smart pin at DT, which also sees CLK two pins higher.
+
+  pinclear(PIN_DT)
+  pinclear(PIN_SW)
+  pinclear(PIN_CLK)
+  wrpin(PIN_SW, P_HIGH_15K)                                    ' many boards have no resistor here
+  pinh(PIN_SW)
+  wrpin(PIN_CLK, P_HIGH_15K)
+  pinh(PIN_CLK)
+  pinstart(PIN_DT, P_QUADRATURE | P_PLUS2_B | P_FILT2_AB, 0, 0)
+  waitms(5)
+  last := rdpin(PIN_DT)
+  down := was := false
+  t_turn := t_change := getms()
+
+
+pub turned() : clicks | n
+
+  '' Clicks since the last call that returned some: + = clockwise.  0 = none, or too early.
+
+  n := (rdpin(PIN_DT) - last) / COUNTS
+  if n == 0
+    return
+  if abs(n) > BEHIND_MAX                                       ' forget the oldest
+    last += (abs(n) - BEHIND_MAX) * COUNTS * ((n > 0) ? 1 : -1)
+    n := -BEHIND_MAX #> n <# BEHIND_MAX
+  if (getms() - t_turn) < SPACING_MS
+    return
+  t_turn := getms()
+  n := -STEP_MAX #> n <# STEP_MAX
+  last += n * COUNTS
+  return n * DIRECTION
+
+
+pub pressed() : yes | now
+
+  '' TRUE once for each press.
+
+  now := pinr(PIN_SW) == 0
+  if now <> was
+    was := now
+    t_change := getms()
+  elseif (now <> down) and ((getms() - t_change) >= PRESS_MS)
+    down := now
+    return now

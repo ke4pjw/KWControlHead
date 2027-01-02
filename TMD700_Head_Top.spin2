@@ -76,6 +76,7 @@ obj
   skin : "tmd700_skin"                                         ' twin meters
   kb   : "tmd700_keyboard"                                     ' (its key codes)
   typist : "tmd700_typist"                                     ' writes into the text fields
+  knob : "tmd700_encoder"                                      ' tuning knob of our own
   lcd  : "ili9486_xpt2046"
   term : "jm_fullduplexserial" | RXBUF_SIZE = 512                              ' buffered serial to the PC
 
@@ -115,6 +116,7 @@ pub main() | p, alive, dirty, blink, t_blink
   mitm.start(mitm.MODE_PASS)
   scr.start()
   skin.start()
+  knob.start()
   icon_up := -1
   if LCD_ON
     lcd.Start(scr.W, scr.H, lcd.LCD_LANDSCAPE, 8, 8, true)
@@ -170,6 +172,26 @@ pub main() | p, alive, dirty, blink, t_blink
     check_demo()
     check_ping()
     check_typing()
+    check_knob()
+
+
+pri check_knob() | n, k, ok
+
+  '' Our own tuning knob: turns go to the deck as from the Kenwood head.
+
+  n := knob.turned()
+  k := knob.pressed() ? scr.knob_key() : 0
+  ifnot powered
+    return
+  if typist.busy()                                             ' it is turning the same knob
+    return
+  if n
+    release()
+    ok := mitm.tune(n)
+    term.fstr2(string("KNOB %d -> %s\r\n"), n, ok ? string("ok") : string("FAILED"))
+  if k
+    ok := tap_key(k)
+    term.fstr2(string("KNOB key %x -> %s\r\n"), k, ok ? string("ok") : string("FAILED"))
 
 
 pri check_typing() | act, arg, ok
