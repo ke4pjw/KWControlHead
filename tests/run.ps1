@@ -8,11 +8,12 @@
 #   tests\run.ps1 -Update            accept the present screens as good: rewrites golden\*.txt and the
 #                                    contact sheets golden\*.png (look at them before committing)
 #   -Binary x.binary                 test this build instead of compiling the sources
+#   -Keep                            test the program running in the P2: no load, no reset
 #
 # Every test feeds recorded deck frames to a hidden copy of the screen code in the P2 and compares
 # the checksum of the picture in both blink phases and the layout of the touch keys.  Pictures of
 # failed tests go to tests\out\.  Exit code = number of failed tests.
-param([string]$Port = 'COM3', [string]$Match = '.', [switch]$Update, [switch]$Radio, [switch]$RadioOnly, [string]$Binary,
+param([string]$Port = 'COM3', [string]$Match = '.', [switch]$Update, [switch]$Radio, [switch]$RadioOnly, [string]$Binary, [switch]$Keep,
       [string]$SpinTools = 'C:\spin-tools')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
@@ -176,11 +177,11 @@ function Save-Sheets([string]$file, $pics) {
   }
 }
 
-if (-not $Binary) { $Binary = Build }
-$p = Connect-P2 $Port $Binary
+if (-not $Binary -and -not $Keep) { $Binary = Build }
+$p = Connect-P2 $Port $Binary -Keep:$Keep
 $fail = 0; $total = 0; $clock = [Diagnostics.Stopwatch]::StartNew()
 try {
-  while ($clock.ElapsedMilliseconds -lt 5000 -and ($script:P2First + $rx.ToString()) -notmatch 'ready') { Pump }
+  while (-not $Keep -and $clock.ElapsedMilliseconds -lt 5000 -and ($script:P2First + $rx.ToString()) -notmatch 'ready') { Pump }
   Start-Sleep -Milliseconds 200; $null = $p.ReadExisting()
   foreach ($file in 'screens', 'menus') {
     if ($RadioOnly) { break }

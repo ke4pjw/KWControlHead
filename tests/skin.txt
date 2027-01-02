@@ -5,6 +5,9 @@ home
 tnc_off
 packet_mode_9600
 gps_unit
+beacon_gps
+beacon_only
+beacon_message_menu
 messages_waiting
 ptt_b
 ctrl_b
@@ -65,6 +68,14 @@ dx_empty
 message_menu
 message_list
 message
+message_entry_callsign
+message_entry_text
+message_entry_symbols
+message_sent
+message_list_sent
+gps_position
+gps_no_fix
+notice_my_message
 clear_memory
 reset_vfo
 my_position

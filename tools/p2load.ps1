@@ -1,6 +1,13 @@
 # Dot-source this: Connect-P2 loads a binary into the P2's RAM over the ROM loader (no flash) and
 # returns the open serial port; whatever the program already sent is in $script:P2First.
-function Connect-P2([string]$Port, [string]$Binary, [int]$Baud = 2000000) {
+function Connect-P2([string]$Port, [string]$Binary, [int]$Baud = 2000000, [switch]$Keep) {
+  # -Keep: no load and no reset, attach to the program that is running
+  if ($Keep) {
+    $p = New-Object System.IO.Ports.SerialPort $Port, $Baud, 'None', 8, 'One'
+    $p.ReadBufferSize = 262144; $p.WriteBufferSize = 65536; $p.DtrEnable = $false; $p.RtsEnable = $false
+    $p.Open(); $script:P2First = ''; $script:P2Bytes = 0
+    return $p
+  }
   # image as longs, plus a checksum long that makes the total equal "Prop"
   $img = [IO.File]::ReadAllBytes($Binary)
   $pad = (4 - $img.Length % 4) % 4

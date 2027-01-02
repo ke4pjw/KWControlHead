@@ -459,7 +459,9 @@ pri status() | p
   if byte[tag("2")] == "5"                                     ' Sky Command: no GPS or packet rate
     text(88, 4, string("TNC SKYTRP"), 10, F_MEDIUM, C_GREY, C_PANEL)
     return
-  if byte[tag("6")][1] == "2"
+  if byte[tag("6")][1] & 1                                    ' beacon on
+    text(255, 4, string("BCON"), 4, F_MEDIUM, C_GREY, C_PANEL)
+  if byte[tag("6")][1] & 2
     text(310, 4, string("GPS"), 3, F_MEDIUM, C_GREY, C_PANEL)
   if byte[tag("3")] == "2"
     text(88, 4, string("TNC PKT"), 7, F_MEDIUM, C_GREY, C_PANEL)

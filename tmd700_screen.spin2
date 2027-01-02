@@ -48,6 +48,7 @@ con { internal }
   G_RIGHT = $06                                                ' glyph codes used by the deck
   G_PAGE  = $07
   G_FROM  = $08
+  G_TO    = $09                                                ' sent message: to
   G_INCH  = $0B                                                ' closing double quote (rainfall)
   G_LEFT  = $0F
   G_DASH  = $14
@@ -85,6 +86,11 @@ con { internal }
   BAND_AX = 62                                                 ' band areas, 180 px each
   BAND_BX = 242
 
+  EN_Y    = 44                                                 ' message entry: callsign line, its 11 places,
+  EN_CX   = 266                                                ' three rows of 22 for the text
+  EN_TX   = 76
+  EN_TY   = 104
+  EN_DY   = 48
   TX      = 62                                                 ' text starts here where the left keys may show
   MX      = 64                                                 ' menu text grid: 18 columns, the first holds the marker
   CW      = 23
@@ -181,7 +187,7 @@ pub windows() : p_packet, p_notice, p_symbol
     p_notice := tag("V")
   if p_packet
     p_symbol := heard.find(p_packet + 3)
-  elseif p_notice and (byte[p_notice][2] == G_RIGHT)           ' "1", a digit, marker, 2 letters, 10 blanks, callsign
+  elseif p_notice and (strsize(p_notice) > 15) and (byte[p_notice][2] == G_RIGHT)          ' "1", a digit, marker, 2 letters, 10 blanks, callsign
     p_symbol := heard.find(p_notice + 15)
 
 
@@ -384,6 +390,11 @@ pub feed(p, len) | t, i
     bytemove(tag("b"), p + 1, 4)                             ' so keep focus and cursor
     return
 
+  if (t == "v") and (len >= 4) and (byte[p][1] == "1")          ' message entry, short form: only the cursor moved
+    if byte[tag("v")][2]
+      bytemove(tag("v") + 1, p + 2, 2)
+    return
+
   store(tag(t), p + 1, len - 1, SLOT)
 
   if t == "b"                                                  ' new menu position: old value is void
@@ -467,6 +478,16 @@ pub draw(blink) | s
             p_soft := @k_dx
     "O"   : draw_status()
             draw_message_menu()
+    "R"   : draw_status()
+            text(4, 40, tag("t"), 29, 2, 3)                    ' a message we sent: as above, sends left in brackets
+            repeat s from 0 to 2
+              text(16, 92 + s * 48, (strsize(tag("t")) > 29 + s * 23) ? tag("t") + 29 + s * 23 : @k_none + 36, 23, 3, 4)
+            seventh(string("CNCL"))
+            p_soft := @k_sent
+    "E"   : draw_status()
+            draw_gps()
+    "T"   : draw_status()
+            draw_entry(blink)
     "P"   : draw_status()
             draw_lines(4, @msl, ms_hl)
             seventh(string("POS"))
@@ -525,7 +546,9 @@ pri draw_status() | p
   if sky_command()
     text(84, 4, string("TNC SKYTRP"), 10, 2, 2)
     return                                                     ' no GPS or packet rate here
-  if byte[tag("6")][1] == "2"
+  if byte[tag("6")][1] & 1                                    ' bit 0 = beacon on, bit 1 = GPS unit chosen
+    text(264, 4, string("BCON"), 4, 2, 2)
+  if byte[tag("6")][1] & 2
     text(320, 4, string("GPS"), 3, 2, 2)                       ' menu 3-2
   if byte[tag("3")] == "2"
     text(84, 4, string("TNC PKT"), 7, 2, 2)
@@ -925,7 +948,7 @@ pri are_you_sure()
   text(MX + 5 * CW, MY3, string("ARE YOU SURE?"), 13, 4, 6)
 
 
-pri editor_keys() | b, keys
+pri editor_keys() | b
 
   '' Text editor: its own bottom keys, CLR (the head's Vol A press) and the left column: characters
   '' allowed (tag b digit 6), then the keys in tag b digit 7: bit 0 = CHAR, 1 = A/a, 2 = comma.
@@ -943,8 +966,14 @@ pri editor_keys() | b, keys
     "B" : char_set(string("ABC123-"))
     "C" : char_set(string("ABC123-,*"))
     "D" : char_set(string("ABC123/!?"))
+  letter_keys(byte[b][6] - "0")
+
+
+pri letter_keys(keys)
+
+  '' CLR, and the left keys the deck allows: bit 0 = CHAR, 1 = A/a, 2 = comma.
+
   seventh(string("CLR"))
-  keys := byte[b][6] - "0"
   if keys & 1
     side_key(0, 1, LB_CHAR)
   if keys & 2
@@ -1255,6 +1284,60 @@ pri draw_message_menu() | i
   p_soft := @k_message
 
 
+pri draw_gps() | p
+
+  '' Own position from the GPS, tag >: speed (9), time (4), direction as in compass(), heading (3),
+  '' then two lines: latitude (12), altitude (3 + 11), longitude (12), grid square (4 + 9).
+
+  p_soft := @k_gps
+  p := tag(">")
+  if strsize(p) < 68
+    return
+  text(84, 52, p, 8, 4, 6)
+  text(330, 52, p + 9, 2, 4, 6)
+  glyph(330 + 2 * CW, 52, ":", 4, 6)
+  text(330 + 3 * CW, 52, p + 11, 2, 4, 6)
+  glyph(24, 40, "N", 2, 2)
+  compass(8, 62, byte[p][13], 3)
+  text(2, 118, p + 14, 3, 2, 3)
+  glyph(38, 118, G_DEG, 2, 3)
+  text(84, 132, p + 17, 12, 5, 4)
+  text(290, 132, p + 32, 11, 5, 4)
+  text(84, 184, p + 43, 12, 5, 4)
+  text(290, 184, p + 59, 9, 5, 4)
+
+
+pri draw_entry(blink) | p, n, i
+
+  '' Writing a message, tag v: "0", cursor column (2 digits), characters allowed, left keys, then 11 places
+  '' for the callsign and 3 rows of 22 for the text, with the markers of the field being edited.
+  '' Cursor columns: callsign from 2, text from 14.
+
+  p := tag("v")
+  n := strsize(p)
+  text(TX, EN_Y, string("MESSAGE TO:"), 11, 3, 4)
+  if n < 5
+    return
+  text(EN_CX, EN_Y, p + 5, 11, 3, 4)
+  repeat i from 0 to 2
+    if n > 16 + i * 22
+      text(EN_TX, EN_TY + i * EN_DY, p + 16 + i * 22, 22, 3, 4)
+  i := dec2(p + 1)
+  if (i >= 1) and (i <= 11)
+    cursor(EN_CX + (i - 1) * 18, EN_Y, 15, 32, blink)
+  elseif (i >= 13) and (i <= 78)
+    i -= 13
+    cursor(EN_TX + (i // 22) * 18, EN_TY + (i / 22) * EN_DY, 15, 32, blink)
+
+  p_soft := @k_text
+  case byte[p][3]
+    "0" : char_set(string("abc123"))                            ' (not the numbers of tag b)
+    "1" : char_set(string("ABC123"))
+    "2" : char_set(string("!", 34, "#"))
+    "3" : char_set(string("ABC123-"))
+  letter_keys(byte[p][4] - "0")
+
+
 pri draw_soft() | i, p, n, x, wid
 
   '' Bottom keys: six labels of 6 characters, centered in their boxes, and p_extra as a seventh.
@@ -1391,6 +1474,7 @@ pri glyph(x, y, c, sx, sy) | p, r, bits, i, a, v, byte wide[8]
     G_INCH    : p := @g_inch_
     G_PAGE    : p := @g_page_
     G_FROM    : p := @g_from_
+    G_TO      : p := @g_ar_r
     $7F..$FF  : p := @font_x + (c - $7F) * 8
     G_DASH    : p := @g_low
     G_UP      : p := @g_up_
@@ -1523,6 +1607,8 @@ k_message byte  "ESC         ", G_UP, "     ", G_DOWN, "           OK    "
 k_dx      byte  "ESC   DEL   ", G_UP, "     ", G_DOWN, "           OK    "
 k_msglist byte  "BACK  DEL   ", G_UP, "     ", G_DOWN, "     MSG   OK    "
 k_msg     byte  "BACK  DEL   ", G_UP, "     ", G_DOWN, "     MSG         "
+k_sent    byte  "BACK  DEL   ", G_UP, "     ", G_DOWN, "     MSG   RE-TX "
+k_gps     byte  "ESC               COPY        T.SET "
 k_popup   byte  "ESC                           DETAIL"
 k_menu    byte  "ESC   BACK  ", G_UP, "     ", G_DOWN, "           OK    "
 k_text    byte  "BACK  DEL   ", G_ARR_L, "     ", G_ARR_R, "     INS   OK    "

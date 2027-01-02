@@ -2,6 +2,9 @@ home A716A001 A716A001
 tnc_off 80AB7980 80AB7980
 packet_mode_9600 E8CB59D4 E8CB59D4
 gps_unit 2963E191 2963E191
+beacon_gps 79204167 79204167
+beacon_only A85A5D27 A85A5D27
+beacon_message_menu AF502296 AF502296
 messages_waiting D77A0DC5 D77A0DC5
 ptt_b 65AE9785 65AE9785
 ctrl_b E9F8E1A4 E9F8E1A4
@@ -62,6 +65,14 @@ dx_empty 0B25FA8C 0B25FA8C
 message_menu 8DD256B7 8DD256B7
 message_list CD940CB0 CD940CB0
 message 2439C04C 2439C04C
+message_entry_callsign F495A12F 2BD98F2F
+message_entry_text 41BCF74A E6C6F74A
+message_entry_symbols 51345B90 AE198690
+message_sent 917F5F53 917F5F53
+message_list_sent FF738F91 FF738F91
+gps_position CBD73D41 CBD73D41
+gps_no_fix D0E0E63D D0E0E63D
+notice_my_message 6D42833E BBB05E7F
 clear_memory 5297D107 5297D107
 reset_vfo BE6C52FB BE6C52FB
 my_position 69B5A887 B4516E87
