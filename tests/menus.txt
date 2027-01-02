@@ -1392,3 +1392,88 @@
   22
   b0404300
   c000               OFF
+
+[menu_cursor_moved]
++menu_0111403
+  c010        \06 W4TST\14\14\0F
+  c512
+
+[menu_keyboard_name]
++menu_0111403
+  touch 200 150
+
+[menu_keyboard_name_small]
++menu_keyboard_name
+  touch 020 250
+  b0111
+  c011        \06WORK\14\14\14\14\0F
+
+[menu_keyboard_symbols]
++menu_keyboard_name
+  touch 040 295
+  b0111441
+  c012        \06W !K\14\14\14\14\0F
+
+[menu_keyboard_status]
++menu_0309413
+  touch 200 150
+  z012103 * 1:\06Net on Monda y 8 pm\14\14\14\14\14\14\14\14\14\14\0F
+
+[menu_keyboard_position]
++menu_0304403
+  touch 200 150
+
+[menu_keyboard_dtmf]
++menu_0151413
+  touch 200 150
+
+[menu_keyboard_reply]
++menu_030N413
+  touch 200 150
+
+[menu_keyboard_bulletin]
++menu_030O474
+  touch 200 150
+
+[menu_keyboard_call]
++menu_0401000
+  b04014B0
+  c009       \06W4TST\14\14\14\14\0F
+  touch 200 150
+
+[menu_keyboard_path]
++menu_030B474_3
+  touch 200 150
+
+[menu_keyboard_group]
++menu_030P4C4
+  touch 200 150
+
+[menu_keyboard_sstv]
++menu_02054D0
+  touch 200 150
+
+[menu_keyboard_digits]
++menu_01A14A0
+  touch 200 150
+
+[menu_keyboard_done]
++menu_keyboard_call
+  touch 420 295
+
+[menu_keyboard_left]
++menu_keyboard_path
+  b030B000
+  touch 001 001
+  b030B474
+  cA02\06WIDE2-2\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14   \14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14   \14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14\14   \14\14\14\14\14\14\14\0F          \20
+
+[menu_coordinates_no_keyboard]
+  22
+  b0304403
+  p020002 * 1: HOME     \06N  00\DF00.00'   W 000\DF00.00'  JJ00AA
+  touch 200 150
+
+[menu_keyboard_cursor_moved]
++menu_keyboard_call
+  c511

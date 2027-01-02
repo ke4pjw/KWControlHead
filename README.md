@@ -21,7 +21,7 @@ Kenwood head. It draws the radio's screens from the same data and its touch keys
 | Transparent passthrough, monitor, key injection | ✅ Working |
 | Main screen, function keys, memory, scan, menus, text editors | ✅ Working |
 | APRS lists, messages, packet details, packet monitor, DX | ✅ Working |
-| On-screen keyboard for writing APRS messages | ✅ Working |
+| On-screen keyboard for APRS messages and the text fields of the menu | ✅ Working |
 | Demo mode (hold PWR on the touch display) | ✅ Working |
 | Odd split memories, clear/reset warnings, reset screen | ✅ Working |
 | Screen regression tests | ✅ 376 of 376 pass |
@@ -58,7 +58,7 @@ both the TM-D700 and TS-2000. See the tag reference for the full decode
 | [`tmd700_mitm.spin2`](tmd700_mitm.spin2) | The inline tap as an object: passthrough, frame capture, injection. |
 | [`ili9486_xpt2046.spin2`](ili9486_xpt2046.spin2) / [`LCD_Test_Top.spin2`](LCD_Test_Top.spin2) | Display + touch driver (fork of an OBEX driver, MIT) / its bring-up test. |
 | [`tmd700_skin.spin2`](tmd700_skin.spin2) / [`tmd700_icon_format.md`](tmd700_icon_format.md) | Another look with two analog meters, chosen by holding a finger on the meters / how its station icons are packed. |
-| [`tmd700_keyboard.spin2`](tmd700_keyboard.spin2) / [`tmd700_typist.spin2`](tmd700_typist.spin2) | On-screen keyboard of the message page: its keys / writes by turning the tuning knob for you, as the radio takes no characters. |
+| [`tmd700_keyboard.spin2`](tmd700_keyboard.spin2) / [`tmd700_typist.spin2`](tmd700_typist.spin2) | On-screen keyboard of the message page and the text fields of the menu: its keys / writes by turning the tuning knob for you, as the radio takes no characters. |
 | [`display_wiring.html`](display_wiring.html) | How the display is wired to the P2. |
 | [`TMD700_Remote_Top.spin2`](TMD700_Remote_Top.spin2) | Monitor + remote control from the PC, without a display. |
 | [`TMD700_Passthru.spin2`](TMD700_Passthru.spin2) | Minimal passthrough only, for troubleshooting. |

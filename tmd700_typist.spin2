@@ -1,7 +1,7 @@
 '' =================================================================================================
 ''
 ''   File....... tmd700_typist.spin2
-''   Purpose.... Types on the deck's message entry page.  The deck takes no characters, only what a
+''   Purpose.... Types into the deck's text fields.  The deck takes no characters, only what a
 ''              hand does on the head: turn the knob to the character, go to the next place.  One step
 ''              at a time, and the next one only when the deck has shown the result.
 ''   Author.... Terry (KE4PJW) / ke4pjw  --  built with Claude Code
@@ -18,10 +18,10 @@ con
   STEP_MAX  = 18                                               ' clicks before looking where that led
   CLICK_MS  = 40                                               ' ... one at a time: the deck loses some at 14 ms
   SETTLE_MS = 30                                               ' answer complete when nothing more came for this long
+  TURNED_MS = 80                                               ' ... and after clicks
   WAIT_MS   = 400                                              ' no answer: there was nothing to change
   TRIES     = 40
   EMPTY     = $14                                              ' place without a character
-  CALL_COLS = 12                                               ' cursor columns below this are in the callsign
 
 
 obj
@@ -35,8 +35,9 @@ var
   long  n                                                      ' waiting in it
   long  now_k                                                  ' being done, 0 = none
   long  phase, tries_n, from_col
+  long  was_key, was_set                                       ' key for other characters just tried, and what it was to change
   long  turns, t_click                                         ' clicks still to send, last one sent
-  long  waiting, heard, seen, t_act, t_seen
+  long  waiting, heard, seen, t_act, t_seen, settle
 
 
 pub clear()
@@ -60,12 +61,14 @@ pub want(k) : ok
     fifo[n++] := k
 
 
-pub tick(p_v, count) : act, arg | ms, col, c, set, p_ring, len, i, j
+pub tick(p, col, set, count) : act, arg | ms, c, spaced, p_ring, len, i, j
 
-  '' Call all the time.  p_v = the deck's tag v, 0 = not on that page; count goes up with every v frame.
+  '' Call all the time.  p = the character at the cursor, 0 = no text field there; col = a number for
+  '' its place; set = the characters the field takes now (S_... of tmd700_keyboard); count goes up
+  '' with every frame for a field.
   '' Returns the next step: A_KEY with a head keycode, or A_TUNE with clicks.
 
-  ifnot p_v
+  ifnot p
     clear()
     return
   ms := getms()
@@ -82,7 +85,7 @@ pub tick(p_v, count) : act, arg | ms, col, c, set, p_ring, len, i, j
     turns -= arg
     return
   if waiting
-    ifnot (heard and ((ms - t_seen) >= SETTLE_MS)) or ((ms - t_act) >= WAIT_MS)
+    ifnot (heard and ((ms - t_seen) >= settle)) or ((ms - t_act) >= WAIT_MS)
       return
     waiting := false
   ifnot now_k
@@ -92,14 +95,14 @@ pub tick(p_v, count) : act, arg | ms, col, c, set, p_ring, len, i, j
     longmove(@fifo, @fifo[1], --n)
     phase := 0
     tries_n := 0
+    was_key := 0
 
-  col := (byte[p_v][1] - "0") * 10 + byte[p_v][2] - "0"
-  c := byte[p_v][col + ((col < CALL_COLS) ? 4 : 3)]            ' at the cursor
+  c := byte[p]
 
   case now_k
     kb.K_LEFT  : return step(A_KEY, $89, true)
     kb.K_RIGHT : return step(A_KEY, $8A, true)
-    kb.K_NEXT  : if col < CALL_COLS                            ' OK, which in the text would send the message
+    kb.K_NEXT  : if set == kb.S_CALL                           ' OK, which in the text would send the message
                    return step(A_KEY, $8C, true)
                  now_k := 0
                  return
@@ -119,23 +122,44 @@ pub tick(p_v, count) : act, arg | ms, col, c, set, p_ring, len, i, j
     clear()
     return A_FAILED, i
 
-  set := byte[p_v][3]
-  if col < CALL_COLS
-    p_ring := @r_call
-  else
-    case i
-      "0".."9" : j := (set == "2") ? $83 : 0                   ' CHAR
-      "A".."Z" : j := (set == "2") ? $83 : ((set == "0") ? $84 : 0)        ' A/a
-      "a".."z" : j := (set == "2") ? $83 : ((set == "1") ? $84 : 0)
-      other    : j := (set == "2") ? 0 : $83
-    if j
-      return step(A_KEY, j, false)
-    p_ring := (set == "0") ? @r_lower : ((set == "1") ? @r_upper : @r_symbols)
+  spaced := set & kb.SPACED
+  set &= $FF
+  p_ring := @r_symbols
+  case set
+    kb.S_CALL   : p_ring := @r_call
+    kb.S_PATH   : p_ring := @r_path
+    kb.S_GROUP  : p_ring := @r_group
+    kb.S_NAME   : p_ring := @r_name
+    kb.S_DIGITS : p_ring := @r_digits
+    other       : j := 0
+                  case i
+                    "0".."9" : if set == kb.S_SYMBOLS
+                                 j := $83                      ' CHAR
+                    "A".."Z" : j := lookupz(set : $84, 0, $83)             ' A/a
+                    "a".."z" : j := lookupz(set : 0, $84, $83)
+                    " "      : if (set <> kb.S_SYMBOLS) and not spaced
+                                 j := $83
+                    other    : if set <> kb.S_SYMBOLS
+                                 j := $83
+                  if j                                         ' (A/a does nothing on a blank: turn away first)
+                    if ((j == $84) and (c == " ")) or ((j == was_key) and (set == was_set))
+                      was_key := 0
+                      return step(A_TUNE, 1, false)
+                    was_key := j
+                    was_set := set
+                    return step(A_KEY, j, false)
+                  if set <> kb.S_SYMBOLS
+                    p_ring := (set == kb.S_SMALL) ? @r_lower : @r_upper
+                    ifnot spaced
+                      p_ring++
 
   len := strsize(p_ring)
   j := find(p_ring, i)
   i := find(p_ring, c)
-  if (i < 0) or (j < 0)                                        ' empty place: any click brings a character
+  if j < 0                                                     ' this field never takes it
+    clear()
+    return A_FAILED, now_k & $FF
+  if i < 0                                                     ' empty place: any click brings a character
     return step(A_TUNE, 1, false)
   i := j - i                                                   ' the short way round
   if i > len / 2
@@ -152,6 +176,7 @@ pri step(what, how, last) : act, arg
 
   waiting := true
   heard := false
+  settle := (what == A_TUNE) ? TURNED_MS : SETTLE_MS
   t_act := getms()
   if last
     now_k := 0
@@ -169,6 +194,10 @@ pri find(p, c) : i
 dat
 
 r_call     byte  "ABCDEFGHIJKLMNOPQRSTUVWXYZ-0123456789", 0    ' order of the characters, turning up
-r_lower    byte  "0123456789abcdefghijklmnopqrstuvwxyz", 0
-r_upper    byte  "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ", 0
-r_symbols  byte  " !", 34, "#$%&'()*+,-./:;<=>?@[\]^_`{|}~", 0
+r_lower    byte  " 0123456789abcdefghijklmnopqrstuvwxyz", 0
+r_upper    byte  " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ", 0
+r_symbols  byte  " !", 34, "#$%&'()*+,-./:;<=>?@[\]^_`{|}~", $7F, 0
+r_path     byte  "ABCDEFGHIJKLMNOPQRSTUVWXYZ,-0123456789", 0
+r_group    byte  "ABCDEFGHIJKLMNOPQRSTUVWXYZ*,-0123456789", 0
+r_name     byte  "ABCDEFGHIJKLMNOPQRSTUVWXYZ !?-/0123456789", 0
+r_digits   byte  "0123456789", 0

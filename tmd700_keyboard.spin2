@@ -1,7 +1,7 @@
 '' =================================================================================================
 ''
 ''   File....... tmd700_keyboard.spin2
-''   Purpose.... On-screen keyboard for the message entry page: where its keys are and what they
+''   Purpose.... On-screen keyboard for the radio's text fields: where its keys are and what they
 ''              mean.  Draws nothing and sends nothing (see tmd700_screen, tmd700_skin, tmd700_typist).
 ''   Author.... Terry (KE4PJW) / ke4pjw  --  built with Claude Code
 ''   Target.... P2
@@ -14,7 +14,7 @@ con
   CHARACTER = $100                                             ' key codes: $100 + character, or:
   #$201, K_SHIFT, K_SYMBOLS, K_DEL, K_LEFT, K_RIGHT, K_DONE, K_NEXT, K_OPEN
 
-  KEYS   = 44
+  KEYS   = 45
   TOP    = 113                                                 ' five rows, ten columns
   ROW_DY = 41
   ROW_H  = 38
@@ -22,11 +22,16 @@ con
 
   #0, LOWER, UPPER, SYMBOLS
 
+  ' characters a field takes now; the first three are one kind of field, and the hand can change them
+  #0, S_SMALL, S_CAPITALS, S_SYMBOLS, S_CALL, S_PATH, S_GROUP, S_NAME, S_DIGITS
+  SPACED = $100                                               ' ... + this: the blank is among letters and digits too
+
 
 var
 
   long  up                                                     ' keyboard showing
-  long  for_call                                               ' for the callsign: capitals, digits, "-"
+  long  kind                                                   ' characters of the field: S_...
+  long  next_field                                             ' another field follows this one
   long  layer
   byte  name[8]
 
@@ -34,7 +39,8 @@ var
 pub open()
 
   up := true
-  for_call := false
+  kind := S_SMALL
+  next_field := false
   layer := UPPER
 
 
@@ -48,12 +54,16 @@ pub is_open() : yes
   return up
 
 
-pub field(callsign)
+pub field(set, more)
 
-  '' Which field is being written.
+  '' Which field is being written: characters it takes (S_...), and is there another one after it?
 
-  if callsign <> for_call
-    for_call := callsign
+  set &= $FF
+  if set < S_CALL
+    set := S_SMALL
+  next_field := more
+  if set <> kind
+    kind := set
     layer := UPPER
 
 
@@ -78,21 +88,39 @@ pub key(n) : code, x, y, w, h, p_name | row, col, wide
   wide := 1
   if n < 30
     row, col := n / 10, n // 10
-    code := CHARACTER | byte[@digits][(row == 0) ? col : layer * 27 + n]
+    if (row == 0) or (kind <> S_DIGITS)
+      code := CHARACTER | byte[@digits][(row == 0) ? col : layer * 27 + n]
   elseif n < 39
     row, col := 3, n - 30
     case col
-      0     : if (layer <> SYMBOLS) and not for_call
-                code := K_SHIFT
-      8     : code := K_DEL
+      0     : case kind
+                S_SMALL         : code := (layer == SYMBOLS) ? 0 : K_SHIFT
+                S_PATH, S_GROUP : code := CHARACTER | ","
+                S_NAME          : code := CHARACTER | "!"
+      8     : code := (kind == S_DIGITS) ? 0 : K_DEL
               wide := 2
-      other : code := CHARACTER | byte[@digits][layer * 27 + 29 + col]
+      other : if kind <> S_DIGITS
+                code := CHARACTER | byte[@digits][layer * 27 + 29 + col]
   else
     row := 4
-    col, wide := lookupz(n - 39 : 0, 2, 3, 6, 7), lookupz(n - 39 : 2, 1, 3, 1, 3)
-    code := lookupz(n - 39 : K_SYMBOLS, K_LEFT, CHARACTER | " ", K_RIGHT, K_DONE)
-    if for_call
-      code := lookupz(n - 39 : K_DONE, K_LEFT, 0, K_RIGHT, K_NEXT)
+    col, wide := lookupz(n - 39 : 0, 2, 3, 6, 7, 1), lookupz(n - 39 : 2, 1, 3, 1, 3, 1)
+    code := lookupz(n - 39 : 0, K_LEFT, 0, K_RIGHT, K_DONE, 0)
+    if (n == 41) and ((kind == S_SMALL) or (kind == S_NAME))
+      code := CHARACTER | " "
+    if next_field
+      if n == 39
+        code := K_DONE
+      elseif n == 43
+        code := K_NEXT
+    elseif n == 39
+      case kind
+        S_SMALL : code := K_SYMBOLS
+        S_GROUP : code := CHARACTER | "*"
+                  wide := 1
+        S_NAME  : code := CHARACTER | "?"
+                  wide := 1
+    elseif (n == 44) and (kind == S_NAME)
+      code := CHARACTER | "/"
 
   x := col * COL_DX + 2
   y := TOP + row * ROW_DY

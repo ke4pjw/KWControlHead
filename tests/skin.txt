@@ -91,3 +91,14 @@ menu_01A14A0
 menu_0309413
 menu_030B474
 menu_030P4C4
+menu_keyboard_name
+menu_keyboard_symbols
+menu_keyboard_status
+menu_keyboard_reply
+menu_keyboard_call
+menu_keyboard_path
+menu_keyboard_group
+menu_keyboard_sstv
+menu_keyboard_digits
+menu_keyboard_done
+menu_keyboard_cursor_moved

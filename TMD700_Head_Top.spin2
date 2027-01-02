@@ -14,7 +14,7 @@
 ''     ON | OFF          power             KEY hh      button $81..$9E
 ''     UP | DN           tune one click    KNOB hh hh  control $C0..$C3, level
 ''     TUNE hh           turn the knob hh clicks at once (two's complement)
-''     TYPE <text>       write it on the message entry page, at the cursor; never sends the message
+''     TYPE <text>       write it into the text field showing, at the cursor; never sends or stores it
 ''     DUMP              send the drawn screen as FB lines (row, 120 hex digits; blank rows
 ''                       skipped), then "FB END <lines>"
 ''     SHOW <frame>      send a deck frame (tag + text) to the real head and to our screen;
@@ -75,7 +75,7 @@ obj
   tst  : "tmd700_screentest"                                   ' hidden screen for the regression tests
   skin : "tmd700_skin"                                         ' twin meters
   kb   : "tmd700_keyboard"                                     ' (its key codes)
-  typist : "tmd700_typist"                                     ' writes on the message entry page
+  typist : "tmd700_typist"                                     ' writes into the text fields
   lcd  : "ili9486_xpt2046"
   term : "jm_fullduplexserial" | RXBUF_SIZE = 512                              ' buffered serial to the PC
 
@@ -174,9 +174,9 @@ pub main() | p, alive, dirty, blink, t_blink
 
 pri check_typing() | act, arg, ok
 
-  '' The next step of writing on the message entry page, when its time has come.
+  '' The next step of writing into a text field, when its time has come.
 
-  act, arg := typist.tick(scr.entry_page())
+  act, arg := typist.tick(scr.editing())
   case act
     typist.A_KEY    : ok := tap_key(arg)
     typist.A_TUNE   : release()
@@ -570,8 +570,8 @@ pri board_place(n) : x, y, w, h
 
   '' Where it is or was.
 
-  x := (n < 30) ? n // 10 : ((n < 39) ? n - 30 : lookupz(n - 39 : 0, 2, 3, 6, 7))
-  w := (n < 38) ? 1 : ((n == 38) ? 2 : lookupz(n - 39 : 2, 1, 3, 1, 3))
+  x := (n < 30) ? n // 10 : ((n < 39) ? n - 30 : lookupz(n - 39 : 0, 2, 3, 6, 7, 1))
+  w := (n < 38) ? 1 : ((n == 38) ? 2 : lookupz(n - 39 : 2, 1, 3, 1, 3, 1))
   y := (n < 30) ? n / 10 : ((n < 39) ? 3 : 4)
   return x * kb.COL_DX + 2, kb.TOP + y * kb.ROW_DY, w * kb.COL_DX - 4, kb.ROW_H
 

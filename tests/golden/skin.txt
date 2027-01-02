@@ -88,3 +88,14 @@ menu_01A14A0 9A944FC6 5BFD77E2
 menu_0309413 19EEBFF8 2E10E9F8
 menu_030B474 1F5D7729 488FF729
 menu_030P4C4 D7DBE5A3 AFE4D9CB
+menu_keyboard_name A27CE6A2 F4ED2322
+menu_keyboard_symbols F3483312 B838A7A2
+menu_keyboard_status 09C3A306 287BA5D6
+menu_keyboard_reply 3B8BBC0F 1A623642
+menu_keyboard_call 4BF10AA2 CDFD04A2
+menu_keyboard_path 74F35D23 C3D439FA
+menu_keyboard_group 42EC38E2 51147732
+menu_keyboard_sstv 780756BC ECDD68BC
+menu_keyboard_digits 40CFBBEF 4C6247EF
+menu_keyboard_done F4EBF43B 3E8AAAAB
+menu_keyboard_cursor_moved 4BF10AA2 B74F92B2

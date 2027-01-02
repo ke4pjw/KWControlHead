@@ -101,7 +101,7 @@ con { internal }
 
 obj
 
-  kb   : "tmd700_keyboard"                                     ' on-screen keyboard of the message entry page
+  kb   : "tmd700_keyboard"                                     ' on-screen keyboard of the text fields
   heard : "tmd700_heard"                                      ' station icons
 
 
@@ -131,7 +131,7 @@ var
   long  p_soft                                                 ' current bottom labels (6 x 6 chars)
   byte  soft[36]                                               ' bottom labels made up by soft_row()
   long  p_extra                                                ' label of the seventh bottom key, 0 = none
-  long  entry, entries                                         ' message entry page drawn last; frames for it so far
+  long  entry, entries                                         ' page with a text field drawn last; frames for one so far
   long  splash, t_splash                                       ' greeting showing, since when
   long  unlock, t_unlock                                       ' locked key pressed, when
   byte  num[8]
@@ -149,6 +149,7 @@ pub start()
   bytefill(@msl, 0, NLIST * LLEN)
   lst_hl := dx_hl := ms_hl := 0
   heard.start()
+  kb.close()
   named := false
   clear_vis()
   splash := false
@@ -316,7 +317,7 @@ pub large_font() : p
   return @font_l
 
 
-pub feed(p, len) | t, i
+pub feed(p, len) | t, i, n
 
   '' Store one deck frame: p -> tag + payload.
 
@@ -388,20 +389,30 @@ pub feed(p, len) | t, i
       byte[tag("e")] := 0
     byte[tag("V")] := 0                                        ' a new state dump: the deck does not clear an old notice
 
+  if lookdown(t : "v", "c", "z", "p")
+    entries++
   if (t == "b") and (len == 5) and byte[tag("b")][4]            ' short form: same menu item, only its value changes
     bytemove(tag("b"), p + 1, 4)                             ' so keep focus and cursor
     return
 
-  if t == "v"
-    entries++
   if (t == "v") and (len >= 4) and (byte[p][1] == "1")          ' message entry, short form: only the cursor moved
     if byte[tag("v")][2]
       bytemove(tag("v") + 1, p + 2, 2)
     return
 
+  if (len <= 6) and lookdown(t : "c", "z", "p") and (byte[tag("b")][4] == "4") and (strsize(tag(t)) > 12)
+    if len == 4                                                ' editor, short form: only the cursor moved (c5nn, z1nn)
+      bytemove(tag(t) + ((t == "p") ? 4 : 1), p + 2, 2)
+    return
+
+  i := (t == "b") and (len >= 6) and (byte[p][5] == "4") and (byte[tag("b")][4] == "4")
+  if i                                                         ' editor: only other characters of the same field?
+    repeat n from 0 to 3
+      if byte[tag("b")][n] <> byte[p][n+1]
+        i := false
   store(tag(t), p + 1, len - 1, SLOT)
 
-  if t == "b"                                                  ' new menu position: old value is void
+  if (t == "b") and not i                                      ' new menu position: old value is void
     byte[tag("c")] := 0
     byte[tag("p")] := 0
     byte[tag("z")] := 0
@@ -429,7 +440,7 @@ pri tag(t) : p
   return @st + (t - TAG_LO) * SLOT
 
 
-pub draw(blink) | s
+pub draw(blink) | s, at, set, col
 
   '' Draw the current screen into the buffer.
 
@@ -457,11 +468,15 @@ pub draw(blink) | s
       return
     splash := false
 
-  s := byte[tag("2")]
-  if s <> "T"
+  entry, at, set, col := text_field()
+  ifnot entry
     kb.close()
+  s := byte[tag("2")]
   case s
-    "2"   : draw_menu(blink)
+    "2"   : if kb.is_open()
+              draw_typing_menu(entry, at, set, blink)
+            else
+              draw_menu(blink)
     "N"   : draw_status()
             draw_detail()
     "4"   : draw_status()
@@ -494,7 +509,6 @@ pub draw(blink) | s
     "E"   : draw_status()
             draw_gps()
     "T"   : draw_status()
-            entry := true
             if kb.is_open()
               draw_typing(blink)
             else
@@ -1349,7 +1363,7 @@ pri draw_entry(blink) | p, n, i
   letter_keys(byte[p][4] - "0")
 
 
-pri draw_typing(blink) | p, n, i, x, y, w, h, q
+pri draw_typing(blink) | p, n, i
 
   '' The same with the on-screen keyboard: callsign line, the text in two rows of 33, the keys.
 
@@ -1358,7 +1372,7 @@ pri draw_typing(blink) | p, n, i, x, y, w, h, q
   if n < 5
     return
   i := dec2(p + 1)
-  kb.field(i < 12)
+  kb.field((i < 12) ? kb.S_CALL : kb.S_SMALL, i < 12)
   text(8, 31, string("MESSAGE TO:"), 11, 2, 3)
   text(152, 31, p + 5, 11, 2, 3)
   text(8, 59, p + 16, 33, 2, 3)
@@ -1369,6 +1383,61 @@ pri draw_typing(blink) | p, n, i, x, y, w, h, q
   elseif (i >= 13) and (i <= 78)
     i -= 13
     cursor(8 + (i // 33) * 12, 59 + (i / 33) * 26, 10, 24, blink)
+  draw_board()
+
+
+pri draw_typing_menu(p, at, set, blink) | b, i, n, c, k, q, lines, last
+
+  '' The same for a text field of the menu: its name, then the field without the line ends the editor
+  '' puts in; large when it is short, else in rows of 40.
+
+  kb.field(set, false)
+  b := tag("b")
+  text(8, 6, menu_name(byte[b][1], byte[b][2], byte[b][3]), 17, 2, 3)
+
+  lines, last := 0, 0
+  if p == tag("c")
+    case byte[p][0]                                            ' columns in a line, the last one used
+      "A" : lines, last := 27, 24
+      "2" : lines, last := 27, 23
+      "1" : lines, last := 18, 16
+  q := @posbuf
+  n := 0
+  k := -1
+  i := 0
+  repeat until (byte[p][i] == G_RIGHT) or (byte[p][i] == 0)
+    i++
+  repeat while c := byte[p][++i]
+    if c == G_LEFT
+      quit
+    if lines
+      if ((i - 3) // lines > last) or ((i - 3) // lines < ((byte[p][0] == "A") ? 1 : 2))
+        next
+    if (p == tag("z")) and ((i - 6) // 18 == 0)                ' marker column of the second line
+      next
+    if (c == " ") and lookdown(set : kb.S_PATH, kb.S_GROUP)
+      next
+    if i == at
+      k := n
+    byte[q][n++] := c
+  byte[q][n] := 0
+
+  if n <= 20
+    text(8, 46, q, n, 4, 6)
+    if k >= 0
+      cursor(8 + k * CW, 46, 20, 48, blink)
+  else
+    repeat i from 0 to (n - 1) / 40
+      text(0, 42 + i * 30, q + i * 40, 40, 2, 3)
+    if k >= 0
+      cursor((k // 40) * 12, 42 + (k / 40) * 30, 10, 24, blink)
+  draw_board()
+
+
+pri draw_board() | i, n, x, y, w, h, q
+
+  '' The keys of the on-screen keyboard.
+
   if bare
     return
   repeat i from 0 to kb.KEYS - 1
@@ -1397,13 +1466,55 @@ pub board(k) : yes
   return kb.change(k)
 
 
-pub entry_page() : p_v, count
+pub editing() : p_char, col, set, count | p, at
 
-  '' For typing: tag v while the message entry page is showing, else 0, and the number of its frames.
+  '' For typing: the character at the cursor of the text field showing, 0 = none, a number for its
+  '' place, the characters it takes (S_... of tmd700_keyboard) and the number of frames for fields.
 
-  if (byte[tag("2")] == "T") and (byte[tag("0")] == "1") and (strsize(tag("v")) > 80)
-    p_v := tag("v")
-  return p_v, entries
+  p, at, set, col := text_field()
+  return p ? p + at : 0, col, set, entries
+
+
+pri text_field() : p, at, set, col | b
+
+  '' The text being edited: tag with it, 0 = none, where in it the cursor is, characters it takes,
+  '' cursor column.
+
+  if byte[tag("0")] <> "1"
+    return 0, 0, 0, 0
+  case byte[tag("2")]
+    "T"   : p := tag("v")
+            col := dec2(p + 1)
+            at := col + ((col < 12) ? 4 : 3)
+            set := lookdownz(byte[p][3] : "0", "1", "2", "3")      ' S_SMALL, S_CAPITALS, S_SYMBOLS, S_CALL
+            if strsize(p) <= 80
+              p := 0
+    "2"   : b := tag("b")
+            if (strsize(b) < 6) or (byte[b][4] <> "4")
+              return 0, 0, 0, 0
+            set := lookdown(byte[b][5] : "1", "0", "4", "B", "7", "C", "D", "A") - 1          ' order of S_...
+            if set <= kb.S_CAPITALS
+              set |= kb.SPACED
+            if byte[tag("z")]
+              p := tag("z")
+              col := dec2(p + 1)
+              at := col + 5
+            elseif byte[tag("p")]
+              p := tag("p")
+              col := dec2(p + 4)
+              at := col + 11
+              if byte[p][1] <> "1"                               ' coordinates: numbers turned with the knob
+                p := 0
+            elseif byte[tag("c")]
+              p := tag("c")
+              col := dec2(p + 1)
+              at := col + 2
+            if set < 0
+              p := 0
+  if p
+    if (at < 3) or (at >= strsize(p))
+      p := 0
+  return p, at, set, col
 
 
 pri draw_soft() | i, p, n, x, wid
